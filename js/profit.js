@@ -25396,6 +25396,63 @@ let _momoUpPlan=null;
 let _momoUpKpiOnly=false;
 function momoUploadKpiOnly(shop,v){ _momoUpKpiOnly=!!v; _momoUpPlan=null; momoRenderUpload(shop); }
 
+// ══════ xlsx 的 ZIP64 相容（2026-12-02：莫筆克「各倉商品列表」改成 ZIP64 格式 → 解析失敗「Array buffer allocation failed」）══════
+//   根因（實測）：新檔的 zip 中央目錄每一筆的壓縮前後大小都寫成 0xFFFFFFFF（ZIP64 記號，真實大小在 extra 欄位 0x0001），
+//   SheetJS 0.18.5 不認 ZIP64、把 0xFFFFFFFF 當成 4GB → 配置陣列失敗。舊檔（2026-10）不是 ZIP64、讀得進來。
+//   做法：讀檔前先看是不是這種 zip；是 → 只改中央目錄（把真實大小從 extra 搬回標準欄位、拿掉 extra），檔案本體不動；不是 → 原封不動回傳（對其他檔零影響）。
+//   只處理「檔案 < 4GB、EOCD 是標準欄位」的情況（實際就是這種）；其他情況原樣回傳、由 SheetJS 照舊處理。
+function _zip64Normalize(u8){
+  try{
+    const n=u8.length; if(n<22) return null;
+    const dv=new DataView(u8.buffer,u8.byteOffset,n);
+    let e=-1; for(let i=n-22;i>=Math.max(0,n-22-65535);i--){ if(dv.getUint32(i,true)===0x06054b50){ e=i; break; } }
+    if(e<0) return null;
+    const cnt=dv.getUint16(e+10,true), cdSize=dv.getUint32(e+12,true), cdOff=dv.getUint32(e+16,true);
+    if(cnt===0xFFFF||cdSize===0xFFFFFFFF||cdOff===0xFFFFFFFF) return null;   // 連 EOCD 都是 ZIP64 → 不處理
+    const ents=[]; let p=cdOff, need=false;
+    for(let k=0;k<cnt;k++){
+      if(p+46>n||dv.getUint32(p,true)!==0x02014b50) return null;
+      const nl=dv.getUint16(p+28,true), el=dv.getUint16(p+30,true), cl=dv.getUint16(p+32,true);
+      let csz=dv.getUint32(p+20,true), usz=dv.getUint32(p+24,true), lho=dv.getUint32(p+42,true);
+      if(csz===0xFFFFFFFF||usz===0xFFFFFFFF||lho===0xFFFFFFFF){
+        need=true; let q=p+46+nl; const end=q+el, rd=o=>dv.getUint32(o,true)+dv.getUint32(o+4,true)*4294967296; let found=false;
+        while(q+4<=end){ const id=dv.getUint16(q,true), sz=dv.getUint16(q+2,true);
+          if(id===0x0001){ let o=q+4; if(usz===0xFFFFFFFF){ usz=rd(o); o+=8; } if(csz===0xFFFFFFFF){ csz=rd(o); o+=8; } if(lho===0xFFFFFFFF){ lho=rd(o); o+=8; } found=true; break; }
+          q+=4+sz; }
+        if(!found||csz>0xFFFFFFFE||usz>0xFFFFFFFE||lho>0xFFFFFFFE) return null;
+      }
+      ents.push({p,nl,cl,csz,usz,lho}); p+=46+nl+el+cl;
+    }
+    if(!need) return null;
+    let cdLen=0; ents.forEach(x=>{ cdLen+=46+x.nl+x.cl; });
+    const out=new Uint8Array(cdOff+cdLen+22), od=new DataView(out.buffer);
+    out.set(u8.subarray(0,cdOff),0);
+    let w=cdOff;
+    ents.forEach(x=>{ if(x.lho+30<=cdOff){ od.setUint32(x.lho+18,x.csz,true); od.setUint32(x.lho+22,x.usz,true); } });   // 本地檔頭的大小也是 0xFFFFFFFF（SheetJS 會跟中央目錄交叉檢查）→ 一併寫回真實值（extra 欄位保留，資料起點不變）
+    ents.forEach(x=>{
+      out.set(u8.subarray(x.p,x.p+46+x.nl),w); od.setUint32(w+20,x.csz,true); od.setUint32(w+24,x.usz,true); od.setUint16(w+30,0,true); od.setUint32(w+42,x.lho,true);   // extra 長度歸 0
+      const cs=x.p+46+x.nl+dv.getUint16(x.p+30,true); out.set(u8.subarray(cs,cs+x.cl),w+46+x.nl); w+=46+x.nl+x.cl;
+    });
+    out.set(u8.subarray(e,e+22),w); od.setUint32(w+12,cdLen,true); od.setUint32(w+16,cdOff,true);   // EOCD：目錄大小更新、位置不變
+    return out;
+  }catch(err){ return null; }
+}
+// 全站 XLSX.read 的 ZIP64 補丁（profit.js 載入時套一次；不是 ZIP64 的檔一律照原樣走原函式）
+(function(){
+  try{
+    if(typeof XLSX==='undefined'||!XLSX||typeof XLSX.read!=='function'||XLSX.__zip64Patched) return;
+    const orig=XLSX.read; XLSX.__zip64Patched=true;
+    XLSX.read=function(data,opts){
+      try{
+        let u8=null, t=opts&&opts.type;
+        if(t==='array'||t==='buffer'){ if(data instanceof ArrayBuffer) u8=new Uint8Array(data); else if(ArrayBuffer.isView(data)) u8=new Uint8Array(data.buffer,data.byteOffset,data.byteLength); }
+        else if(t==='binary'&&typeof data==='string'&&data.charCodeAt(0)===0x50&&data.charCodeAt(1)===0x4B){ u8=new Uint8Array(data.length); for(let i=0;i<data.length;i++) u8[i]=data.charCodeAt(i)&255; }
+        if(u8&&u8.length>3&&u8[0]===0x50&&u8[1]===0x4B){ const fixed=_zip64Normalize(u8); if(fixed) return orig.call(this,fixed,Object.assign({},opts,{type:'array'})); }
+      }catch(e){}
+      return orig.apply(this,arguments);
+    };
+  }catch(e){}
+})();
 // 開 workbook 一次，可依「分頁名」精準取；找不到分頁回 null（不靜默 fallback 到第一頁，避免讀錯分頁）
 function momoReadWorkbook(file){
   return new Promise((resolve,reject)=>{
