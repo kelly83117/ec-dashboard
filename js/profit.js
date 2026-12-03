@@ -32071,6 +32071,8 @@ function cupRenderOverview(){
   const oldList=[]; months.filter(x=>x<=m).forEach(x=>SH.forEach(sh=>{ const rp=cupLoadReport(sh, x); if(_cupRowsOld((rp&&rp.rows)||null)) oldList.push(cupShopDisplay(sh)+' '+x.slice(0,4)+'/'+x.slice(5,7)); }));
   if(oldList.length) notes.push('⚠ '+esc(oldList.join('、'))+' 是舊格式報表（營收沒有扣賣家優惠券），這個月的營收與淨利偏高；到該通路「訂單明細」重新上傳 DeliveryList 後會更新。');
   if(noRep.length) notes.push('⚠ '+esc(noRep.join('、'))+' 這個月沒有訂單報表，合計只含有報表的通路。');
+  // 暫定版提示（2026-12-03）：只推黃字那幾條（跟個別通路頁同一支 _cupFinalList，不跟著選的月份走）
+  SH.forEach(sh=>{ try{ cupFinalOverviewText(_cupFinalList(sh), esc(cupShopDisplay(sh))).forEach(t=>notes.push('<span class="cup-final-ov">⚠ '+t+'</span>')); }catch(e){ console.warn('[酷澎總表] 暫定版提示計算失敗',e); } });
   const noteHtml=notes.map(t=>'<div class="mm-banner mm-banner-warn cup-ov-banner">'+t+'</div>').join('');
   // 各通路分析卡：有報表的在前、依影響金額大到小；買斷空卡固定最後
   const items=SH.map(sh=>{ const anlz=cupShopAnalysis(sh, m, prevM, open); let prevMargin=null, ptSuppressed=open;
@@ -32137,6 +32139,7 @@ function cupRenderShop(shop){
       <button id="cup-sync-btn-${shop}" onclick="cupSyncToCloud('${shop}')" disabled style="margin-left:auto;padding:5px 14px;border-radius:7px;font-size:13px;font-weight:600;border:1px solid #e5e7eb;background:#fff;color:#6b7280;opacity:0.4;cursor:default">☁ 同步雲端</button>
       <button onclick="cupExportExcel('${shop}')" style="padding:5px 14px;border-radius:7px;font-size:13px;font-weight:600;border:1px solid #e5e7eb;background:#fff;color:#6b7280;cursor:pointer">⬇ 匯出 Excel</button>
     </div>
+    <div id="cup-final-${shop}" class="cup-final">${(()=>{ try{ return cupFinalReminderHtml(_cupFinalList(shop)); }catch(e){ console.warn('[酷澎] 暫定版提示計算失敗',e); return ''; } })()}</div>
     <div id="cup-sub-content-${shop}"></div>`;
   cupRenderSub(shop);
   cupRefreshSyncBtn(shop);   // 依酷澎 pending 點亮(琥珀)/淡灰
@@ -32168,7 +32171,6 @@ function cupProfitTabHTML(shop){
     </div>
     <div id="cup-st-src-${shop}" class="cup-st-src"></div>
     <div id="cup-fee-rule-${shop}" style="font-size:11px;color:#9ca3af;margin-bottom:8px;line-height:1.6"></div>
-    <div id="cup-freshwarn-${shop}"></div>
     <div id="cup-misscost-chip-${shop}"></div>
     <div id="cup-returns-${shop}"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
@@ -32215,21 +32217,76 @@ function cupRenderProfitBody(shop){
     : ('<div style="color:#6b7280;margin-bottom:4px">'+(monthCoupon>0?'營收已扣賣家優惠券（本月 −'+momoMoney(monthCoupon)+'）；':'')
         +(rows.length?'淨利已扣營業稅 '+momoMoney(kpi.tax||0)+'（營收 × 5/105，同 MOMO），耗材、退貨運費只在 KPI 扣':'')+'</div>');
   set('cup-fee-rule-'+shop, couponNote+feeRule);
-  // 最新月份提醒：DeliveryList 匯出/上傳時間若早於「該月最後一天 + 25 天」，此月可能還有退貨未結算（DeliveryList 尚未移除）。
-  //   報表沒存匯出時間 → 用上傳時間（saved.ts）判斷。
-  set('cup-freshwarn-'+shop, _cupStaleWarnHtml(month, saved));
+  // 暫定版／最終版提示（2026-12-03）改放在通路頁最上方（cupRenderShop 的 #cup-final-{通路}），不跟著選的月份走；原本這裡的 _cupStaleWarnHtml 已移除。
   cupRenderMissCostChip(shop, rows);
   renderCoupangReturnsBanner(shop, hasMsf);
   renderCoupangTableBody(shop);
 }
-// 匯出/上傳時間早於「該月最後一天＋25 天」→ 黃色提醒（此月可能還有退貨未結算）。無報表或無時間 → 不提醒。
-function _cupStaleWarnHtml(month, saved){
-  const m=String(month||'').match(/(\d{4})-(\d{2})/); if(!m || !saved) return '';
-  const ts=Number(saved.ts)||0; if(!ts) return '';
-  const y=+m[1], mo=+m[2];
-  const threshold=new Date(y, mo, 0).getTime() + 25*24*3600*1000;   // 該月最後一天(本地 00:00) + 25 天
-  if(ts>=threshold) return '';
-  return '<div class="mm-banner mm-banner-warn" style="margin-bottom:8px">⚠ 此月訂單可能還有退貨未結算，請於次月 25 日後重新匯出 DeliveryList 並重新產表</div>';
+/* ═══ CUP-FINAL-PURE-BEGIN：酷澎訂單檔「暫定版／最終版」提示（2026-12-03），node 測試用標記抽取，不碰 DOM／Store／localStorage ═══
+   規則（Gini 定案 A）：
+   · 某月 M 的報表，ts（訂單明細按「✓ 確認寫入」那一刻）早於「M 的下個月 25 號 00:00（台灣時間）」＝暫定版，之後＝最終版。沒有報表或沒有 ts ⇒ 不判斷、不提示。
+   · 只看「上個月」與「上上個月」（台灣時間的今天算），更早的月份一律不提示。
+   · 上個月：還沒到 cutoff ⇒ 灰字（25 號後請重傳）；過了 cutoff 仍是暫定 ⇒ 黃字。
+   · 上上個月：只在「上個月還沒到 cutoff」（每月 1～24 號）時看；它的 cutoff 一定已經過了，仍是暫定 ⇒ 黃字（黃字留到真的重傳為止，月底過了也不會消失）。
+   · 只讀，不寫任何東西。 */
+const CUP_FINAL_TZ_MS=8*3600*1000;   // 台灣 UTC+8，沒有夏令時間
+const CUP_FINAL_HOWTO='Wing 我的訂單 → 配送完成 → 期間設定 → 下載 Excel';
+// month 'YYYY-MM' 的「下個月 25 號 00:00（台灣）」毫秒數；12 月 ⇒ 隔年 1/25（Date.UTC 的月份 index 會自己進位）
+function cupFinalCutoff(month){
+  const m=String(month||'').match(/^(\d{4})-(\d{2})$/); if(!m) return null;
+  return Date.UTC(+m[1], +m[2], 25) - CUP_FINAL_TZ_MS;
+}
+function cupFinalState(month, ts){
+  const c=cupFinalCutoff(month), t=Number(ts);
+  if(c==null || !isFinite(t) || t<=0) return 'none';
+  return t>=c ? 'final' : 'provisional';
+}
+// 台灣時間的 'YYYY-MM'，往前 back 個月
+function cupFinalYm(now, back){
+  const d=new Date(Number(now)+CUP_FINAL_TZ_MS), t=d.getUTCFullYear()*12+d.getUTCMonth()-(back||0);
+  return Math.floor(t/12)+'-'+String(t%12+1).padStart(2,'0');
+}
+function cupFinalMD(ms){ const d=new Date(Number(ms)+CUP_FINAL_TZ_MS); return (d.getUTCMonth()+1)+'/'+d.getUTCDate(); }
+// getTs(month) → 那個月報表的 ts（沒有回 null）。回傳 [{level:'warn'|'note', month, ts, cutoff}]，黃字在前。
+function cupFinalReminders(now, getTs){
+  const p1=cupFinalYm(now,1), p2=cupFinalYm(now,2), c1=cupFinalCutoff(p1);
+  const list=[];
+  const look=[p1]; if(now<c1) look.push(p2);
+  look.forEach(m=>{ const ts=getTs(m); if(cupFinalState(m, ts)!=='provisional') return;
+    const c=cupFinalCutoff(m); list.push({ level:(now>=c?'warn':'note'), month:m, ts:Number(ts), cutoff:c }); });
+  return list.sort((a,b)=>(a.level==='warn'?0:1)-(b.level==='warn'?0:1));
+}
+function cupFinalText(r){
+  const ml=(+r.month.slice(5,7))+' 月';
+  return r.level==='warn'
+    ? ml+'訂單檔目前是 '+cupFinalMD(r.ts)+' 上傳的暫定版，請重新下載上傳最終版（'+CUP_FINAL_HOWTO+'）'
+    : ml+'訂單檔是暫定版（'+cupFinalMD(r.ts)+' 上傳），'+cupFinalMD(r.cutoff)+' 後請重傳最終版';
+}
+function cupFinalReminderHtml(list){
+  return (list||[]).map(r=>r.level==='warn'
+    ? '<div class="mm-banner mm-banner-warn cup-final-warn">⚠ '+cupFinalText(r)+'</div>'
+    : '<div class="cup-final-note">'+cupFinalText(r)+'</div>').join('');
+}
+// 酷澎｜總表用：只要黃字那幾條；shopLabel 由呼叫端先跳脫
+function cupFinalOverviewText(list, shopLabel){
+  return (list||[]).filter(r=>r.level==='warn').map(r=>{ const ml=(+r.month.slice(5,7))+' 月';
+    return shopLabel+' '+ml+'訂單檔還是暫定版（'+cupFinalMD(r.ts)+' 上傳），'+ml+'的合計數字會再變；到該通路「訂單明細」重新上傳最終版後會更新。'; });
+}
+/* ═══ CUP-FINAL-PURE-END ═══ */
+// 本機測試用的「今天」：只在 localhost／127.0.0.1 定義 __cupFinalMockNow，只放記憶體、不用重新整理。
+let _cupFinalMockNow=null;
+function _cupFinalNow(){ return _cupFinalMockNow!=null ? _cupFinalMockNow : Date.now(); }
+function _cupFinalList(shop){ return cupFinalReminders(_cupFinalNow(), m=>{ const d=cupLoadReport(shop,m); return (d&&d.ts)||null; }); }
+if(typeof location!=='undefined' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+  // __cupFinalMockNow('2026-12-26 09:00')＝把「今天」當成台灣時間那一刻；__cupFinalMockNow(false)＝取消。只重畫畫面，不讀寫任何資料。
+  window.__cupFinalMockNow=function(v){
+    if(v===false||v==null){ _cupFinalMockNow=null; }
+    else{ const m=String(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/); if(!m) throw new Error('格式：YYYY-MM-DD 或 YYYY-MM-DD HH:mm（台灣時間）');
+      _cupFinalMockNow=Date.UTC(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0))-CUP_FINAL_TZ_MS; }
+    try{ const s=_cupShop, el=s&&document.getElementById('coupang-content-'+s); if(el&&el.classList.contains('active')) cupRenderShop(s); }catch(e){}
+    try{ const ov=document.getElementById('coupang-content-總表'); if(ov&&ov.classList.contains('active')) cupRenderOverview(); }catch(e){}
+    return { now:_cupFinalMockNow==null?'（真實時間）':new Date(_cupFinalNow()).toISOString(), 麻吉:_cupFinalList('麻吉'), 露營館:_cupFinalList('露營館') };
+  };
 }
 // 缺成本 chip（真缺 missing；純數字條碼不算）→ 點開複用面板補成本
 function cupRenderMissCostChip(shop, rows){
