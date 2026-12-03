@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 酷澎買斷 塊 1＋塊 2：帳單明細解析、報表／存檔檢查／對照純函式、雲端物件、商城共用小函式的 node 測試（只讀，不寫任何檔案、不連網路、不碰 Firestore）。
+// 酷澎買斷 塊 1～3：帳單明細解析、報表／存檔檢查／對照純函式、雲端物件、商城共用小函式的 node 測試（只讀，不寫任何檔案、不連網路、不碰 Firestore）。
 //
 //   node scripts/coupang-buyout.test.cjs
 //
@@ -22,7 +22,7 @@ function between(s, a, b) {
   return s.slice(i, j + b.length);
 }
 const block = between(src, 'CUP-BUYOUT-PURE-BEGIN', 'CUP-BUYOUT-PURE-END');
-const P = new Function('/*' + block + '*/\nreturn { CUP_BUYOUT_HEADERS, CUP_BUYOUT_VAT, CUP_BUYOUT_MAP_SEED, CUP_BUYOUT_SEED_BY, cupBuyoutNum, cupBuyoutParseBill, cupBuyoutAllocUntaxed, cupBuyoutReport, cupBuyoutCheckSave, cupBuyoutSeedPairs, cupBuyoutMapCheck, cupBuyoutValidDate, cupBuyoutMonthOptions, cupBuyoutBillRecord };')();
+const P = new Function('/*' + block + '*/\nreturn { CUP_BUYOUT_HEADERS, CUP_BUYOUT_VAT, CUP_BUYOUT_MAP_SEED, CUP_BUYOUT_SEED_BY, cupBuyoutNum, cupBuyoutParseBill, cupBuyoutAllocUntaxed, cupBuyoutReport, cupBuyoutCheckSave, cupBuyoutSeedPairs, cupBuyoutMapCheck, cupBuyoutValidDate, cupBuyoutMonthOptions, cupBuyoutBillRecord, coupangBuyoutKpiFromBill };')();
 const { cupBuyoutParseBill: parse, cupBuyoutNum: num } = P;
 
 // 純函式區塊不可以碰 DOM／Store／localStorage／雲端
@@ -344,6 +344,55 @@ eq(P.CUP_BUYOUT_MAP_SEED, { '522244896536552': 'A04-10', '522244896538361': 'H36
   [['好麻吉', '2026-10'], ['玩樂', ''], ['買斷', '2026-11'], ['a/b\\c:d*e?f"g<h>i|j', '2026-09'], ['好麻吉', undefined]].forEach(([l, m]) => {
     const A = [], Bl = []; W(fake(A))([[1, 'x']], l, m); OLD_write(fake(Bl), [[1, 'x']], l, m); eq(A, Bl, 'cupXlsxWrite 跟抽出前一樣：' + l + ' ' + m); });
   ok(/\/\[\\\\\/:\*\?"<>\|\]\/g/.test(body), 'cupXlsxWrite 的檔名過濾字元跟商城原本一樣');
+}
+
+// ── 10. 塊 3：KPI 從帳單帶入（coupangBuyoutKpiFromBill）＋接線的靜態檢查 ──
+{
+  const B = parse(SAMPLE);
+  const bill = P.cupBuyoutBillRecord(B, { billDate: '2026-11-30', file: 'template_119609.xlsx', at: 1, by: 'x' });
+  const map = {}; Object.keys(P.CUP_BUYOUT_MAP_SEED).forEach(k => { map[k] = { origin: P.CUP_BUYOUT_MAP_SEED[k] }; });
+  const cost = { 'A04-10': 230, 'H360-01': 55, 'H154-01': 80, 'H381-06': 53, 'H381-07': 54 };
+  const doc = { schema: 1, bills: { '2026-11': bill }, map };
+  const r = P.coupangBuyoutKpiFromBill('2026-11', doc, cost);
+  ok(r.ok, '11 月可以帶入', JSON.stringify(r).slice(0, 300));
+  eq([r.qty, r.rev, r.cost, r.fee], [7, 13184, 8120, 0], '11 月：qty＝PO 7 張、rev＝含稅 13,184、cost 8,120、fee 0');
+  eq([r.billNo, r.billDate, r.untaxed, r.tax, r.skuCount, r.units, r.missing], ['119609', '2026-11-30', 12556, 628, 5, 91, []], '11 月附帶資訊（稅 628 不寫、只顯示）');
+  ok(!('tax' in r && r.taxWrite), '結果沒有要寫的稅金欄位');
+  const nb = P.coupangBuyoutKpiFromBill('2026-10', doc, cost);
+  eq([nb.ok, nb.noBill, nb.missing], [false, true, []], '沒有帳單的月份（2026-10）⇒ noBill');
+  eq(P.coupangBuyoutKpiFromBill('2026-11', null, cost).noBill, true, '文件不存在 ⇒ noBill');
+  eq(P.coupangBuyoutKpiFromBill('2026-11', { bills: { '2026-11': null } }, cost).noBill, true, '帳月是 null ⇒ noBill');
+  eq(P.coupangBuyoutKpiFromBill('constructor', doc, cost).noBill, true, '原型鏈上的名字不算帳單');
+  const cn = P.coupangBuyoutKpiFromBill('2026-11', doc, {});
+  eq([cn.ok, cn.costNotReady], [false, true], '成本表空的 ⇒ costNotReady（不當成全部缺成本）');
+  eq(P.coupangBuyoutKpiFromBill('2026-11', doc, null).costNotReady, true, '成本表 null ⇒ costNotReady');
+  // 缺對照：拿掉一筆對照
+  const m2 = Object.assign({}, map); delete m2['522244896538351'];
+  const r2 = P.coupangBuyoutKpiFromBill('2026-11', { bills: doc.bills, map: m2 }, cost);
+  eq([r2.ok, r2.missing.map(x => [x.sku, x.why, x.qty])], [false, [['522244896538351', '缺對照', 15]]], '缺對照 ⇒ 不能帶入、列出 SKU');
+  ok(!('rev' in r2) && !('cost' in r2) && !('qty' in r2) && !('fee' in r2), '缺對照時不給任何數字（不部分帶入）');
+  // 缺成本：對照到成本表沒有的編號
+  const m3 = Object.assign({}, map, { '522244896536552': { origin: 'ZZ-999' } });
+  const r3 = P.coupangBuyoutKpiFromBill('2026-11', { bills: doc.bills, map: m3 }, cost);
+  eq([r3.ok, r3.missing.map(x => [x.sku, x.why, x.origin])], [false, [['522244896536552', '缺成本', 'ZZ-999']]], '缺成本 ⇒ 不能帶入、列出 SKU 與原廠編號');
+  ok(/有 1 個 SKU 缺對照或缺成本/.test(r3.why), '缺的訊息');
+  // 兩種都缺
+  const r4 = P.coupangBuyoutKpiFromBill('2026-11', { bills: doc.bills, map: Object.assign({}, m3, { '522244896538351': undefined }) }, cost);
+  eq(r4.missing.length, 2, '兩種都缺 ⇒ 列 2 筆');
+  // 不動輸入
+  const before = JSON.stringify(doc); P.coupangBuyoutKpiFromBill('2026-11', doc, cost); eq(JSON.stringify(doc), before, '不改輸入的文件');
+
+  // 接線（靜態）：買斷不進商城清單；有自己的常數、快照、還原；商城還原不碰買斷格
+  ok(src.includes("const KPI_COUPANG_PROFIT_SHOP={'商城-好麻吉':'麻吉','商城-露營館':'露營館'};"), 'KPI_COUPANG_PROFIT_SHOP 沒有加買斷');
+  ok(/const KPI_COUPANG_BUYOUT_SHOP='酷澎買斷';/.test(src), 'KPI_COUPANG_BUYOUT_SHOP');
+  ok(/const KPI_COUPANG_BUYOUT_AUTO_FIELDS=\['qty','rev','cost','fee'\];/.test(src), '只帶入 qty／rev／cost／fee（不寫稅金）');
+  ok(src.includes("['snapshots',month,'preAutofillCoupangBuyout']"), '帶入前快照 preAutofillCoupangBuyout');
+  ok(/function __kpiCoupangBuyoutRestore\(/.test(src) && /function __kpiCoupangRestore\(/.test(src), '兩支還原工具都在');
+  ok(/skip:_kpiIsCupBuyCell/.test(src) && /skip:p=>!_kpiIsCupBuyCell\(p\)/.test(src), '商城還原略過買斷格、買斷還原只動買斷格');
+  ['kpiCoupangBuyoutAutoFill', 'kpiCoupangBuyoutGoFix', '__kpiCoupangBuyoutRestore', '__kpiCoupangBuyoutAutoSnap', 'coupangBuyoutKpiFromBill']
+    .forEach(n => { const i = src.indexOf('kpiCoupangAutoFill,__kpiCoupangRestore,'); ok(i > 0 && src.slice(i, src.indexOf(String.fromCharCode(10), i)).includes(',' + n + ','), '掛到 window：' + n); });
+  ok(src.includes('items.push({ buyout:true, month:m });') && /function cupOvBuyCardHTML\(month, spanCls\)/.test(src), '酷澎總表買斷卡帶月份');
+  ok(/本月沒有買斷帳單/.test(src), '總表：沒有帳單的文字');
 }
 
 // ── 7. 本機防護計數要同步改 ──

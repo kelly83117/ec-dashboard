@@ -11436,16 +11436,16 @@ const KPI_GROUPS=[
   //   帶入四格：訂單數（該月訂單編號數，非件數）／營收（淨額＝Σ選項價格×量 − 賣家券；DeliveryList 匯出時已排除退貨單，不扣 MSF 退貨，MSF 只算退貨率）／商品成本（Σ莫筆克成本×量，缺成本可補）／平台費（Σ成交5.5%＋金流2%＋免運7%＋發票$2/訂單）。
   //   只帶 2026-07 以後；2026-06 以前所有既有手填值一律保留、不帶入、不覆蓋。手續費只改顯示名「平台費」（存 key 仍 fee）。
   //   稅金＝公式欄（營收×5/105，同 MOMO；既有手填值＝手動覆蓋保留、不算格數）。耗材＝autoFill（訂單數×KPI_MATERIAL_PER_ORDER.coupang＝×3，商城兩店；灰底可覆蓋、不算格數；既有手填值保留）。
-  //   退貨運費＝手填、不算格數（目前無資料源，留白不算缺格；空白在純利以 0 計）。酷澎買斷淨利表無資料源 → 全手填（耗材也手填、不 autoFill；退貨運費同樣不算格數）。
+  //   退貨運費＝手填、不算格數（目前無資料源，留白不算缺格；空白在純利以 0 計）。酷澎買斷：訂單數／營收／商品成本／平台費從買斷帳單帶入（2026-12-03 塊 3，見 KPI_COUPANG_BUYOUT_SHOP）；耗材、退貨運費手填、不算格數。
   {key:'coupang',title:'酷澎',color:'#7c6fe0',shops:['商城-好麻吉','商城-露營館','酷澎買斷'],
     // shopSince（照 MOMO 組）：露營館 2026-10-21 開站，2026-10 起才算進填寫進度；之前的月份不列缺格。
     shopSince:{'商城-露營館':'2026-10'},
     // desc＝填寫模式表頭 ⓘ「資料來源」（2026-11-16 補齊：每一欄都要有；改帶入口徑要同步改這裡）。
     manual:[
-      {k:'qty',l:'訂單數',desc:'來源：淨利表 → 酷澎 → 訂單明細，該月訂單編號數（非件數）；按「從淨利表帶入」寫入，酷澎買斷手填。'},
-      {k:'rev',l:'營收',desc:'來源：淨利表酷澎訂單明細，Σ選項價格×量 − 賣家券（淨額，營收已是退貨後）；按「從淨利表帶入」寫入，酷澎買斷手填。'},
-      {k:'cost',l:'商品成本',desc:'來源：淨利表酷澎訂單明細 × 莫筆克成本表，Σ成本×量（缺成本的原廠編號可補）；按「從淨利表帶入」寫入，酷澎買斷手填。'},
-      {k:'fee',l:'平台費',desc:'來源：淨利表酷澎訂單明細，訂單商品淨額 × (成交 5.5% ＋ 金流 2% ＋ 免運 7%) ＋ 運費 × 金流 2% ＋ 發票 $2／訂單（依官方費率估算，不是實際帳單）；按「從淨利表帶入」寫入，酷澎買斷手填。'},
+      {k:'qty',l:'訂單數',desc:'來源：淨利表 → 酷澎 → 訂單明細，該月訂單編號數（非件數）；按「從淨利表帶入」寫入。酷澎買斷：買斷帳單的 PO 張數，按「從買斷帳單帶入」寫入。'},
+      {k:'rev',l:'營收',desc:'來源：淨利表酷澎訂單明細，Σ選項價格×量 − 賣家券（淨額，營收已是退貨後）；按「從淨利表帶入」寫入。酷澎買斷：帳單含稅合計（淨利表 → 酷澎 → 買斷），按「從買斷帳單帶入」寫入。'},
+      {k:'cost',l:'商品成本',desc:'來源：淨利表酷澎訂單明細 × 莫筆克成本表，Σ成本×量（缺成本的原廠編號可補）；按「從淨利表帶入」寫入。酷澎買斷：帳單各 SKU 對到原廠編號 × 共用成本表 × 件數，按「從買斷帳單帶入」寫入（有 SKU 缺對照或缺成本就不能帶入）。'},
+      {k:'fee',l:'平台費',desc:'來源：淨利表酷澎訂單明細，訂單商品淨額 × (成交 5.5% ＋ 金流 2% ＋ 免運 7%) ＋ 運費 × 金流 2% ＋ 發票 $2／訂單（依官方費率估算，不是實際帳單）；按「從淨利表帶入」寫入。酷澎買斷：沒有平台費，「從買斷帳單帶入」寫 0（應扣除還沒做）。'},
       {k:'ret',l:'退貨運費',desc:'來源：手填（目前沒有資料來源，留白不算缺格，純利以 0 計）。'},
       {k:'material',l:'耗材',desc:'商城兩店：訂單數 × 單價（自動，可手動覆蓋）；酷澎買斷：手填（留白不算缺格）。'}],
     order:['qty','rev','cost','fee','ret','tax','material'],   // 填寫模式欄序（tax 是公式欄、由 fillFormula 插在退貨運費後、耗材前）
@@ -13148,7 +13148,9 @@ function _kpiFillHtml(row){
     const h=anyReady?_kpiCoupangAutoHint(month,row):null;
     const offShort=!canBtn?'2026-06 以前':(anyOld?'報表舊格式':(repReady?'成本表載入中':(loading?'載入中':'淨利表尚未產表')));
     const offHint=!canBtn?'2026-06 以前維持手填':(anyOld?'此月報表為舊格式（營收沒扣賣家優惠券），請重新上傳 DeliveryList 後產表':(repReady?'成本表正在接上雲端（成本是用共用成本表當下算的，接上前不帶入，免得用到這台的舊成本）':(loading?'正在載入酷澎報表與成本表':'淨利表尚未產表')));
-    autoBtn=`<span class="km-au-bar">${h==='changed'?'<span class="km-au-hint">來源已更新，可重新帶入</span>':''}${(canBtn&&anyReady)?'':`<span class="km-au-hint" title="${_kpiEscAttr(offHint)}">${_kpiEscAttr(offShort)}</span>`}<span class="km-howto">怎麼傳？${_kpiInfoHtml('酷澎在淨利表上傳（淨利表 → 酷澎 → 訂單明細，先選好賣場）：',COUPANG_HOWTO_LINES,'km-info-pre')}</span><button id="km-au-btn" class="km-au-btn${(canBtn&&anyReady)?'':' km-au-off'}"${(canBtn&&anyReady)?'':' disabled'} onclick="kpiCoupangAutoFill()" title="${_kpiEscAttr(canBtn?'商城兩店的訂單數、營收（淨額＝扣賣家券；DeliveryList 匯出時已移除退貨訂單，營收已是退貨後淨額，不再扣 MSF 退貨）、商品成本、平台費，從淨利表酷澎同店同月合計帶入。按下去會先預覽，確認後才寫入。稅金是公式（營收×5/105）；耗材自動（訂單數×3）；退貨運費、酷澎買斷手填。':'2026-06 以前維持手填，不帶入')}">從淨利表帶入 ${month.replace('-','/')}</button></span>`;
+    autoBtn=`<span class="km-au-bar">${h==='changed'?'<span class="km-au-hint">來源已更新，可重新帶入</span>':''}${(canBtn&&anyReady)?'':`<span class="km-au-hint" title="${_kpiEscAttr(offHint)}">${_kpiEscAttr(offShort)}</span>`}<span class="km-howto">怎麼傳？${_kpiInfoHtml('酷澎在淨利表上傳（淨利表 → 酷澎 → 訂單明細，先選好賣場）：',COUPANG_HOWTO_LINES,'km-info-pre')}</span><button id="km-au-btn" class="km-au-btn${(canBtn&&anyReady)?'':' km-au-off'}"${(canBtn&&anyReady)?'':' disabled'} onclick="kpiCoupangAutoFill()" title="${_kpiEscAttr(canBtn?'商城兩店的訂單數、營收（淨額＝扣賣家券；DeliveryList 匯出時已移除退貨訂單，營收已是退貨後淨額，不再扣 MSF 退貨）、商品成本、平台費，從淨利表酷澎同店同月合計帶入。按下去會先預覽，確認後才寫入。稅金是公式（營收×5/105）；耗材自動（訂單數×3）；退貨運費手填；酷澎買斷用旁邊的「從買斷帳單帶入」。':'2026-06 以前維持手填，不帶入')}">從淨利表帶入 ${month.replace('-','/')}</button></span>`;
+    // 酷澎買斷「從買斷帳單帶入」（2026-12-03 塊 3）：接在商城那顆後面，同一個 km-au-bar 裡；商城那顆的字串一字不動
+    if(autoBtn.endsWith('</span>')) autoBtn=autoBtn.slice(0,-7)+_kpiCupBuyBtnHtml(month,row)+'</span>';
   }
   return `<div class="km-fill">
     <aside class="km-side">${side}</aside>
@@ -15185,15 +15187,22 @@ function kpiFridayMissCostSave(month, code, site){
   else if(document.getElementById('kpi-tab-content')) _kpiRefreshViews();   // 商品成本格的「缺成本」標籤跟著更新
 }
 // ══ 酷澎 KPI「從淨利表帶入」（2026-11-05；資料在淨利表 → 酷澎 → 訂單明細上傳，KPI 只讀同店同月合計，單向）══
-//   店對應：KPI 商城-好麻吉 ↔ 淨利表 麻吉；KPI 商城-露營館 ↔ 淨利表 露營館。酷澎買斷淨利表無資料源、全手填、不帶入。
+//   店對應：KPI 商城-好麻吉 ↔ 淨利表 麻吉；KPI 商城-露營館 ↔ 淨利表 露營館。酷澎買斷另走「從買斷帳單帶入」（KPI_COUPANG_BUYOUT_SHOP，見下方），不在 KPI_COUPANG_SHOPS。
 //   歸月口徑同淨利表（訂購日）。只帶 2026-07 以後（2026-06 以前維持手填）。不扣 MSF 退貨（DeliveryList 已是退貨後淨額，見下）。
 //   讀的是淨利表報表 doc（cupLoadReport）的 rows：rev＝淨額(扣賣家券)、fee＝平台費（成交+金流+免運+發票）；
 //   商品成本 live 查莫筆克（momoLoadCostByOrigin，同淨利表 cupEnrichRows 逐列 round 再加）。
-const KPI_COUPANG_SHOPS=['商城-好麻吉','商城-露營館'];                              // 帶入只寫這兩家（酷澎買斷手填）
+const KPI_COUPANG_SHOPS=['商城-好麻吉','商城-露營館'];                              // 「從淨利表帶入」只寫這兩家（酷澎買斷另有自己的帶入）
 const KPI_COUPANG_PROFIT_SHOP={'商城-好麻吉':'麻吉','商城-露營館':'露營館'};       // KPI 店名 → 淨利表賣場
 const KPI_COUPANG_AUTO_FIELDS=['qty','rev','cost','fee'];                            // 退貨運費手填、稅金公式、耗材 autoFill：都不帶入
 const KPI_COUPANG_SINCE='2026-07';                                                  // 帶入只用於 2026-07 以後
-const COUPANG_HOWTO_LINES=['① 我的訂單（DeliveryList）｜每月 25 日，匯出上個月整月','② MSF 付款明細｜選填，只用來看退貨率','上傳後在淨利表產表，再回來按「從淨利表帶入」。','退貨運費、酷澎買斷請手填。'];
+const COUPANG_HOWTO_LINES=['① 我的訂單（DeliveryList）｜每月 25 日，匯出上個月整月','② MSF 付款明細｜選填，只用來看退貨率','上傳後在淨利表產表，再回來按「從淨利表帶入」。','酷澎買斷：淨利表 → 酷澎 → 買斷 上傳帳單明細，再回來按「從買斷帳單帶入」（2026-10 沒有明細，請手填）。','退貨運費請手填。'];
+// ── 酷澎買斷 KPI「從買斷帳單帶入」（2026-12-03 塊 3，Gini 定案）：資料在 app/coupang_buyout（淨利表 → 酷澎 → 買斷 上傳），只讀、單向。──
+//   qty＝PO 張數、rev＝帳單含稅合計、cost＝Σ 成本×件數、fee＝0（買斷沒有平台費；應扣除還沒做）；稅金不寫（公式 rev×5/105）。純函式 coupangBuyoutKpiFromBill（CUP-BUYOUT-PURE）。
+//   只開 2026-07（KPI_COUPANG_SINCE）以後、而且有帳單的月份；任何 SKU 缺對照或缺成本 ⇒ 整張不帶。快照 snapshots.{月}.preAutofillCoupangBuyout，還原 __kpiCoupangBuyoutRestore。
+const KPI_COUPANG_BUYOUT_SHOP='酷澎買斷';
+const KPI_COUPANG_BUYOUT_AUTO_FIELDS=['qty','rev','cost','fee'];
+// 沒有帳單明細、要手填的月份：帶入預覽顯示這句（之後真的上傳了這個月的帳單，就照一般流程帶入）
+const KPI_COUPANG_BUYOUT_NOBILL_NOTE={'2026-10':'2026-10 沒有帳單明細，不帶入；請手填營收 8,217（未稅 7,826＋稅 391）。'};
 // 純函式：某淨利表賣場、某月的 KPI 帶入值。回 {ok, month, profitShop, qty, grossRev, ret, rev(淨額), fee, cost, missing[], msfTs, why}
 //   🔴 禁讀 KPI 任何格子（維持單向）。成本缺（cm 未載入）→ cost:null、why.cost；缺成本品號進 missing（純數字條碼不算，同淨利表）。
 function coupangKpiFromProfit(profitShop,month,costMap){
@@ -15243,20 +15252,23 @@ function __cupKpiReturnsDiff(month){
   });
   return out;
 }
+// 帶入計畫的一列：記下這格上次是不是自動帶入（auto／metaVal），判斷「相同，不寫」與「來源已更新」（上次帶入的值跟這次算出來的不同）。
+//   酷澎商城、酷澎買斷共用（2026-12-03 從 _kpiCoupangAutoPlan 的 push 抽出，判斷一字不改）。回傳 it 本身。
+function _kpiAutoMark(month,it){
+  const meta=_kpiMetaAt(month,it.segs);
+  it.auto=_kpiIsAutoMeta(meta);it.metaVal=meta&&meta.val;
+  if(it.status==='write'){
+    if(it.cur===it.val&&it.auto&&it.metaVal===it.val)it.status='same';
+    it.srcChanged=it.auto&&it.metaVal!=null&&it.metaVal!==it.val;
+  }
+  return it;
+}
 function _kpiCoupangAutoPlan(month,row,costMap){
   row=row||getOrCreateKpiRow(month);
   const group=KPI_GROUPS.find(g=>g.key==='coupang');
   const cm=costMap||momoLoadCostByOrigin();
   const items=[],perShop={},missAll={},m0=v=>_kpiMoney(v);
-  const push=(it)=>{
-    const meta=_kpiMetaAt(month,it.segs);
-    it.auto=_kpiIsAutoMeta(meta);it.metaVal=meta&&meta.val;
-    if(it.status==='write'){
-      if(it.cur===it.val&&it.auto&&it.metaVal===it.val)it.status='same';
-      it.srcChanged=it.auto&&it.metaVal!=null&&it.metaVal!==it.val;
-    }
-    items.push(it);
-  };
+  const push=(it)=>{ items.push(_kpiAutoMark(month,it)); };   // 2026-12-03 抽成共用（酷澎買斷也用），判斷一字不改
   KPI_COUPANG_SHOPS.forEach(shop=>{
     const profitShop=KPI_COUPANG_PROFIT_SHOP[shop], cp=coupangKpiFromProfit(profitShop,month,cm);
     perShop[shop]=cp;
@@ -15283,6 +15295,17 @@ function _kpiCoupangAutoPlan(month,row,costMap){
     <table class="km-au-warn-tbl"><thead><tr><th>原廠編號</th><th class="km-n">數量</th><th class="km-n">影響營收</th></tr></thead><tbody>${missList.map(w=>`<tr><td>${_kpiEscAttr(w.code)}</td><td class="km-n">${fmtN(w.qty)}</td><td class="km-n">${m0(w.amt)}</td></tr>`).join('')}</tbody></table></div>`;
   KPI_COUPANG_SHOPS.forEach(shop=>{ const cp=perShop[shop]; if(!cp.ok)topHtml+=`<div class="km-bk-errbox">⚠ ${_kpiShopLabel(shop)}：${_kpiEscAttr(cp.why)}（該列不帶入）</div>`; });
   return{items,checks:{},groupName:'酷澎',restoreFn:'__kpiCoupangRestore',topHtml,subLabel:'酷澎 商城兩店（'+month+'）'};
+}
+// 唯讀觀測點（2026-12-03 酷澎買斷塊 3；不寫、不訂閱、不碰 DOM，名稱不以 __cloud 開頭）：商城兩店「從淨利表帶入」計畫，改程式前後各拍一次逐字比對。
+//   copy(JSON.stringify(__kpiCoupangAutoSnap()))；預設 2026-07～2026-11。items 去掉函式、key 排序（同 __kpiShopeeRegressionSnap）。
+//   ⚠ 酷澎報表與雲端成本表要先到（進過 KPI 酷澎組或淨利表酷澎），不然計畫是「等上傳／成本表未載入」。
+function __kpiCoupangAutoSnap(from,to){
+  from=from||'2026-07'; to=to||'2026-11';
+  const strip=p=>p&&Array.isArray(p.items)?{groupName:p.groupName,restoreFn:p.restoreFn,subLabel:p.subLabel,topHtml:p.topHtml,
+    items:p.items.map(it=>{const o={};Object.keys(it).sort().forEach(k=>{if(typeof it[k]!=='function')o[k]=it[k];});return o;})}:p;
+  const out={};
+  for(let m=from;m<=to;m=_cupMonthShift(m,-1)){   /* _cupMonthShift 是往回 n 個月，-1＝下個月 */ try{ out[m]=strip(_kpiCoupangAutoPlan(m)); }catch(e){ out[m]='ERR '+String((e&&e.message)||e); } }
+  return out;
 }
 function _kpiCoupangAutoHint(month,row){
   if(month<KPI_COUPANG_SINCE)return null;
@@ -15367,6 +15390,144 @@ async function kpiCoupangAutoFill(){
     }});
   renderKpiTab();
 }
+// ── 酷澎買斷「從買斷帳單帶入」（2026-12-03 塊 3）──
+// 計畫：四格（訂單數／營收／商品成本／平台費）。不能帶（沒有帳單、缺對照／缺成本、成本表未到）⇒ 四格都是「等上傳」、沒有勾選框。
+function _kpiCoupangBuyoutAutoPlan(month,row,costMap,doc){
+  row=row||getOrCreateKpiRow(month);
+  const group=KPI_GROUPS.find(g=>g.key==='coupang'), shop=KPI_COUPANG_BUYOUT_SHOP, m0=v=>_kpiMoney(v);
+  const r=coupangBuyoutKpiFromBill(month, doc===undefined?_cupBuy.doc:doc, costMap||momoLoadCostByOrigin()||{});
+  const sd=((row.coupang||{})[shop])||{}, items=[];
+  const comp=r.ok?{
+    qty:'PO 張數 '+fmtN(r.qty)+'（帳單 '+r.billNo+'，'+fmtN(r.skuCount)+' 個 SKU、'+fmtN(r.units)+' 件）',
+    rev:'帳單含稅合計 '+m0(r.rev)+'（未稅 '+m0(r.untaxed)+'＋稅 '+m0(r.tax)+'）',
+    cost:'Σ 共用成本表單位成本 × 件數（'+fmtN(r.skuCount)+' 個 SKU，同買斷分頁）',
+    fee:'買斷沒有平台費；應扣除（退貨、罰款等）還沒做，先寫 0',
+  }:{};
+  KPI_COUPANG_BUYOUT_AUTO_FIELDS.forEach(f=>{
+    const it={shop,ms:shop,field:f,label:group.manual.find(x=>x.k===f).l,segs:['coupang',shop,f],cur:sd[f]};
+    if(!r.ok) Object.assign(it,{status:'wait',note:r.noBill?(KPI_COUPANG_BUYOUT_NOBILL_NOTE[month]?'這個月請手填':'這個月沒有買斷帳單'):(r.missing.length?'等補齊 SKU 對照／成本':r.why)});
+    else Object.assign(it,{status:'write',val:Math.round(r[f]),src:'coupang-buyout:'+month+':'+r.billNo,comp:comp[f]});
+    items.push(_kpiAutoMark(month,it));
+  });
+  let topHtml='';
+  if(r.ok||r.missing.length) topHtml+=`<div class="km-au-check">帳單 ${_kpiEscAttr(r.billNo)} · 編制日 ${_kpiEscAttr(r.billDate||'—')}${r.file?' · '+_kpiEscAttr(r.file):''}</div>`;
+  if(r.noBill&&KPI_COUPANG_BUYOUT_NOBILL_NOTE[month]) topHtml+=`<div class="km-au-warn-box"><div class="km-au-warn-t">⚠ ${_kpiEscAttr(KPI_COUPANG_BUYOUT_NOBILL_NOTE[month])}</div></div>`;
+  if(r.missing&&r.missing.length) topHtml+=`<div class="km-bk-errbox">⚠ ${_kpiEscAttr(r.why)} <button class="mm-linkbtn" onclick="kpiCoupangBuyoutGoFix()">到買斷分頁補</button>
+    <table class="km-au-warn-tbl"><thead><tr><th>酷澎 SKU</th><th>品名</th><th>缺什麼</th><th>原廠編號</th><th class="km-n">件數</th><th class="km-n">含稅金額</th></tr></thead><tbody>${r.missing.map(x=>`<tr><td>${_kpiEscAttr(x.sku)}</td><td>${_kpiEscAttr(String(x.name||'').slice(0,40))}</td><td>${_kpiEscAttr(x.why)}</td><td>${x.origin?_kpiEscAttr(x.origin):'<span class="km-au-nil">（沒有）</span>'}</td><td class="km-n">${fmtN(x.qty)}</td><td class="km-n">${m0(x.taxed)}</td></tr>`).join('')}</tbody></table></div>`;
+  if(r.ok){
+    const taxF=Math.round(r.rev*5/105);
+    topHtml+=`<div class="km-au-check">稅金不寫，公式會算：營收 ${m0(r.rev)} × 5/105 ＝ ${m0(taxF)}</div>`;
+    if(sd.tax!=null&&sd.tax!=='') topHtml+=`<div class="km-au-warn-box"><div class="km-au-warn-t">⚠ 稅金有手填值 ${m0(Number(sd.tax)||0)}，公式值應為 ${m0(taxF)}；這次不改，要用公式請自己清掉那一格</div></div>`;
+  }
+  return{items,checks:{},groupName:KPI_COUPANG_BUYOUT_SHOP,restoreFn:'__kpiCoupangBuyoutRestore',topHtml,subLabel:'酷澎買斷（'+month+'）',result:r};
+}
+// 「買斷來源已更新」：這個月有自動帶入過的買斷格子，而且現在算出來跟上次帶入的不同（帳單重傳、改了對照或成本）。判斷走共用的 _kpiAutoMark。
+function _kpiCoupangBuyoutAutoHint(month,row){
+  if(month<KPI_COUPANG_SINCE)return null;
+  if(!KPI_COUPANG_BUYOUT_AUTO_FIELDS.some(f=>_kpiIsAutoMeta(_kpiMetaAt(month,['coupang',KPI_COUPANG_BUYOUT_SHOP,f]))))return null;
+  try{return _kpiCoupangBuyoutAutoPlan(month,row).items.some(x=>x.srcChanged)?'changed':null;}catch(e){console.warn('[KPI] 酷澎買斷帶入提示計算失敗',e);return null;}
+}
+// 快照只存「酷澎買斷」那一列的格子與備註（coupang:酷澎買斷:*），不碰商城。
+const _kpiCoupangBuyoutSnapLocal=new Map();
+function _kpiCoupangBuyoutCells(row){
+  const cells=[], shop=KPI_COUPANG_BUYOUT_SHOP;
+  _kpiLeaves(((row&&row.coupang)||{})[shop]||{},[],[]).forEach(([p,v])=>{if(v!=null)cells.push([['coupang',shop].concat(p),v]);});
+  const o=(row&&row.kpiFieldNotes)||{};Object.keys(o).forEach(x=>{if(x.startsWith('coupang:'+shop+':')&&o[x]!=null)cells.push([['kpiFieldNotes',x],o[x]]);});
+  return cells;
+}
+function _kpiCoupangBuyoutSnapGet(month){
+  const c=_kpiV2.cloud&&_kpiV2.cloud.snapshots&&_kpiV2.cloud.snapshots[month]&&_kpiV2.cloud.snapshots[month].preAutofillCoupangBuyout;
+  if(_kpiIsMap(c))return Object.assign({},c,{atMs:_kpiTsMs(c.at)});
+  return _kpiCoupangBuyoutSnapLocal.get(month)||null;
+}
+// KPI 酷澎組「從買斷帳單帶入」鈕（接在商城那顆後面）。render 時順便開買斷訂閱、等成本表接上雲端（同商城：沒接上不准帶入）。
+let _kpiCupBuyWaitP=null, _kpiCupBuyWaitFailAt=0;
+function _kpiCupBuyWait(){
+  if(_kpiCupBuyWaitP) return; if(_kpiCupBuyWaitFailAt&&Date.now()-_kpiCupBuyWaitFailAt<60000) return;
+  _kpiCupBuyWaitP=momoCostEnsureCloud(15000).then(ok=>{ _kpiCupBuyWaitP=null; _kpiCupBuyWaitFailAt=ok?0:Date.now();
+    if(ok&&document.getElementById('kpi-tab-content')){ try{ _kpiRefreshViews(); }catch(e){} } });
+}
+function _kpiCupBuyBtnHtml(month,row){
+  const canBtn=month>=KPI_COUPANG_SINCE;
+  if(canBtn) cupBuyEnsureSub();
+  const docReady=_cupBuy.doc!=null, costOk=momoCostMatchesCloud();
+  if(canBtn&&!costOk) _kpiCupBuyWait();
+  const hasBill=docReady&&_cupBuyHas(cupBuyBills(),month), note=KPI_COUPANG_BUYOUT_NOBILL_NOTE[month];
+  let off='', offTip='';
+  if(!canBtn){ off='2026-06 以前'; offTip='2026-06 以前維持手填'; }
+  else if(_cupBuy.docErr){ off='買斷讀取失敗'; offTip=_cupBuy.docErr; }
+  else if(!docReady){ off='買斷載入中'; offTip='正在讀取買斷帳單'; }
+  else if(!hasBill&&!note){ off='沒有買斷帳單'; offTip='這個月沒有買斷帳單（淨利表 → 酷澎 → 買斷 上傳）'; }
+  else if(hasBill&&!costOk){ off='成本表載入中'; offTip='成本表正在接上雲端（成本是用共用成本表當下算的，接上前不帶入）'; }
+  const h=(!off&&hasBill)?_kpiCoupangBuyoutAutoHint(month,row):null;
+  const lbl='從買斷帳單帶入 '+month.replace('-','/');
+  return `${h==='changed'?'<span class="km-au-hint">買斷來源已更新，可重新帶入</span>':''}${off?`<span class="km-au-hint" title="${_kpiEscAttr(offTip)}">${_kpiEscAttr(off)}</span>`:(!hasBill&&note?'<span class="km-au-hint" title="'+_kpiEscAttr(note)+'">10 月請手填</span>':'')}<button id="km-au-buy-btn" class="km-au-btn${off?' km-au-off':''}"${off?' disabled':''} onclick="kpiCoupangBuyoutAutoFill()" title="${_kpiEscAttr(canBtn?'酷澎買斷從淨利表 → 酷澎 → 買斷 的帳單帶入：訂單數＝PO 張數、營收＝帳單含稅合計、商品成本＝Σ 成本×件數、平台費＝0。稅金是公式（營收×5/105）。任何 SKU 缺對照或缺成本就不能帶入。按下去會先預覽，確認後才寫入。':'2026-06 以前維持手填，不帶入')}">${lbl}</button>`;
+}
+// 預覽的「到買斷分頁補」：關掉視窗、切到淨利表 → 酷澎 → 買斷（報表，帳月＝KPI 這個月）
+function kpiCoupangBuyoutGoFix(){
+  const month=_kpiYM();
+  try{ if(typeof App!=='undefined'&&App.closeModal) App.closeModal(); }catch(e){}
+  _cupBuy.sub='report'; _cupBuy.month=month; _cupBuy.result=null;
+  try{ _saveProfitView('coupang', CUP_BUYOUT_TAB); }catch(e){}
+  try{ App.navigate('office-d1-profit'); }catch(e){ console.warn('[KPI] 切到淨利表失敗',e); return; }
+  const t0=Date.now(), tick=()=>{ try{ if(_cupBuyActive()) return; if(_cupBuyEl()&&document.querySelector('button.stab-cup-buyout')){ cupBuyEnter(); return; } }catch(e){ console.warn('[KPI] 切到買斷分頁失敗',e); return; }
+    if(Date.now()-t0<8000) setTimeout(tick,250); };
+  setTimeout(tick,300);
+}
+async function kpiCoupangBuyoutAutoFill(){
+  const month=_kpiYM();
+  if(window.App&&typeof App.isReadOnly==='function'&&App.isReadOnly()){if(typeof showToast==='function')showToast('🔒 檢視帳號為唯讀，無法修改資料','error');return;}
+  if(month<KPI_COUPANG_SINCE){if(typeof showToast==='function')showToast('2026-06 以前維持手填，不帶入','error');return;}
+  const btn=document.getElementById('km-au-buy-btn');if(btn){btn.disabled=true;btn.textContent='載入買斷帳單與成本表中…';}
+  cupBuyEnsureSub();
+  const t0=Date.now(); const costP=momoCostEnsureCloud(15000);
+  while(Date.now()-t0<15000&&_cupBuy.doc==null&&!_cupBuy.docErr) await new Promise(r=>setTimeout(r,300));
+  const cost=await costP;
+  if(btn){btn.disabled=false;btn.textContent='從買斷帳單帶入 '+month.replace('-','/');}
+  if(_cupBuy.docErr||_cupBuy.doc==null){if(typeof showToast==='function')showToast(_cupBuy.docErr||'買斷帳單還沒載入完成（網路慢？），請稍後再按一次','error',6000);return;}
+  if(!cost){if(typeof showToast==='function')showToast('成本表還沒接上雲端（載入中或網路慢），為了不用舊成本算，這次不帶入，請稍後再按一次','error',6000);return;}
+  const plan=_kpiCoupangBuyoutAutoPlan(month);
+  if(plan.result.noBill&&!KPI_COUPANG_BUYOUT_NOBILL_NOTE[month]){if(typeof showToast==='function')showToast('這個月沒有買斷帳單','error');renderKpiTab();return;}
+  const writes=plan.items.filter(x=>x.status==='write');
+  const row0=getOrCreateKpiRow(month);
+  plan.snap=_kpiCoupangBuyoutSnapGet(month);
+  const snapCells=plan.snap?null:_kpiCoupangBuyoutCells(row0);
+  plan.snapCells=snapCells?snapCells.length:0;
+  App.openModal({title:'從買斷帳單帶入 '+month.replace('-','/')+'（酷澎買斷）',width:'980px',bodyHtml:_kpiAutoPreviewHtml(month,plan),
+    saveLabel:(()=>{const n=writes.filter(it=>!_kpiAutoWarn(it)).length;return n?'確認寫入 '+n+' 格':(writes.length?'沒有勾選的格子':'沒有可寫入的格子');})(),
+    onSave:()=>{
+      const sel=new Set([...document.querySelectorAll('.km-au-chk:checked')].map(x=>+x.dataset.i));
+      const chosen=writes.filter(it=>sel.has(plan.items.indexOf(it)));
+      if(!chosen.length)return true;
+      // 第一次帶入這個月：舊值快照跟帶入值【同一次 updateDoc】寫進 snapshots.{月}.preAutofillCoupangBuyout（只存一次，只含酷澎買斷那一列）
+      let extra=null;
+      if(snapCells&&!_kpiCoupangBuyoutSnapGet(month)){
+        const by=_kpiWho();
+        extra=[[['snapshots',month,'preAutofillCoupangBuyout'],{by,at:window.__cloudKpi.TS,n:snapCells.length,cells:snapCells.map(([p,v])=>({p,v}))}]];
+        _kpiCoupangBuyoutSnapLocal.set(month,{by,atMs:Date.now(),n:snapCells.length,cells:snapCells.map(([p,v])=>({p,v}))});
+      }
+      const pairs=[];
+      chosen.forEach(it=>{
+        pairs.push([it.segs,it.val,{src:'auto',from:it.src,val:it.val}]);
+        const sd=((getOrCreateKpiRow(month).coupang||{})[it.segs[1]])||{};if(sd[it.segs[2]+'Formula']!=null)pairs.push([[it.segs[0],it.segs[1],it.segs[2]+'Formula'],undefined]);
+      });
+      kpiWriteCell(month,pairs,undefined,{extra}).then(ok=>{
+        if(!ok&&extra)_kpiCoupangBuyoutSnapLocal.delete(month);
+        if(ok&&typeof showToast==='function')showToast('已帶入 '+chosen.length+' 格（酷澎買斷 '+month+'）'+(extra?'，已保留舊值快照':''),'success');
+      });
+      _kpiFillRerender();
+      return true;
+    }});
+  renderKpiTab();
+}
+// 唯讀觀測點（不寫、不訂閱新東西、名稱不以 __cloud 開頭）：酷澎買斷各月的帶入計畫（去函式、key 排序）。copy(JSON.stringify(__kpiCoupangBuyoutAutoSnap()))
+function __kpiCoupangBuyoutAutoSnap(from,to){
+  from=from||'2026-07'; to=to||'2026-12'; const out={};
+  for(let m=from;m<=to;m=_cupMonthShift(m,-1)){ try{ const p=_kpiCoupangBuyoutAutoPlan(m);
+    out[m]={result:p.result,topHtml:p.topHtml,items:p.items.map(it=>{const o={};Object.keys(it).sort().forEach(k=>{if(typeof it[k]!=='function')o[k]=it[k];});return o;})}; }
+    catch(e){ out[m]='ERR '+String((e&&e.message)||e); } }
+  return out;
+}
 // 酷澎缺成本 → 補成本（照博客來 kpiBooksOpenMissingCostPanel；src '酷澎'）。商城兩店缺成本合併一張清單；補一次共用成本表全受惠。
 //   🔴 酷澎成本是 render / 帶入時 live 查成本表（不存在報表 doc），所以補完【重新按帶入即可，不需在淨利表重建報表】（和博客來寄倉不同）。
 // 補成本時優化紀錄要記在哪一家（淨利表酷澎的 key：'麻吉'／'露營館'）：開清單時記下每個原廠編號是哪幾家缺。
@@ -15406,34 +15567,48 @@ function kpiCoupangMissCostSave(month, code){
   if(document.querySelector('#modal .km-au')&&_kpiYM()===month) kpiCoupangAutoFill();   // 帶入預覽開著 → 重開（商品成本 live 立即重算，不需重建報表）
   else if(document.getElementById('kpi-tab-content')) _kpiRefreshViews();
 }
-// __kpiCoupangRestore('2026-09')：用 preAutofillCoupang 快照把該月酷澎（三店全欄）還原回帶入前的值。先預覽，確認後一次原子寫入。
+// __kpiCoupangRestore('2026-09')：用 preAutofillCoupang 快照把該月酷澎商城兩店（全欄）還原回帶入前的值。先預覽，確認後一次原子寫入。
+//   2026-12-03（酷澎買斷塊 3，Gini 選 A）：比對時跳過「酷澎買斷」的格子與備註（快照內容不動）——2026-07～11 的商城快照存的時候買斷是空的，
+//   不跳過的話還原商城會把買斷帶入的數字一起刪掉。買斷自己用 __kpiCoupangBuyoutRestore。
+const _kpiIsCupBuyCell=p=>(p[0]==='coupang'&&p[1]===KPI_COUPANG_BUYOUT_SHOP)||(p[0]==='kpiFieldNotes'&&String(p[1]).startsWith('coupang:'+KPI_COUPANG_BUYOUT_SHOP+':'));
 async function __kpiCoupangRestore(month){
   if(!/^\d{4}-\d{2}$/.test(month||'')){console.error('用法：__kpiCoupangRestore("2026-09")');return null;}
-  const snap=_kpiCoupangSnapGet(month);
-  if(!snap){console.warn('[KPI 還原] '+month+' 沒有酷澎帶入前快照（這個月還沒用「從淨利表帶入」寫過）');if(typeof showToast==='function')showToast(month+' 沒有酷澎帶入前快照','error');return null;}
+  return _kpiCupRestoreRun(month,{snap:_kpiCoupangSnapGet(month),cells:row=>_kpiCoupangCells(row).filter(([p])=>!_kpiIsCupBuyCell(p)),skip:_kpiIsCupBuyCell,
+    label:'酷澎',noSnap:'（這個月還沒用「從淨利表帶入」寫過）'});
+}
+// __kpiCoupangBuyoutRestore('2026-11')：用 preAutofillCoupangBuyout 快照把該月「酷澎買斷」那一列（全欄＋備註）還原回帶入前的值。只動買斷，不碰商城。
+async function __kpiCoupangBuyoutRestore(month){
+  if(!/^\d{4}-\d{2}$/.test(month||'')){console.error('用法：__kpiCoupangBuyoutRestore("2026-11")');return null;}
+  return _kpiCupRestoreRun(month,{snap:_kpiCoupangBuyoutSnapGet(month),cells:_kpiCoupangBuyoutCells,skip:p=>!_kpiIsCupBuyCell(p),
+    label:'酷澎買斷',noSnap:'（這個月還沒用「從買斷帳單帶入」寫過）'});
+}
+// 酷澎兩種還原共用（商城、買斷）：snap＝快照、cells(row)＝目前要比對的格子、skip(p)＝快照裡這格不管（不還原）。
+function _kpiCupRestoreRun(month,o){
+  const snap=o.snap;
+  if(!snap){console.warn('[KPI 還原] '+month+' 沒有'+o.label+'帶入前快照'+o.noSnap);if(typeof showToast==='function')showToast(month+' 沒有'+o.label+'帶入前快照','error');return null;}
   const key=p=>p.join('\u0001');
-  const cur=new Map(_kpiCoupangCells(getOrCreateKpiRow(month)).map(([p,v])=>[key(p),{p,v}]));
-  const want=new Map((snap.cells||[]).map(c=>[key(c.p),{p:c.p,v:c.v}]));
+  const cur=new Map(o.cells(getOrCreateKpiRow(month)).map(([p,v])=>[key(p),{p,v}]));
+  const want=new Map((snap.cells||[]).filter(c=>!o.skip(c.p)).map(c=>[key(c.p),{p:c.p,v:c.v}]));
   const changes=[];
   want.forEach((w,k)=>{const c=cur.get(k);if(!c||c.v!==w.v)changes.push({p:w.p,from:c?c.v:undefined,to:w.v});
     else if(_kpiIsAutoMeta(_kpiMetaAt(month,w.p)))changes.push({p:w.p,from:c.v,to:w.v,tagOnly:true});});
   cur.forEach((c,k)=>{if(!want.has(k))changes.push({p:c.p,from:c.v,to:undefined});});
   console.table(changes.map(c=>({格子:c.p.join(' › '),目前值:c.from===undefined?'（空白）':c.from,還原成:c.to===undefined?'（刪除）':c.to})));
-  if(!changes.length){if(typeof showToast==='function')showToast(month+' 酷澎已經和快照相同，不用還原','success');return{changes:0};}
+  if(!changes.length){if(typeof showToast==='function')showToast(month+' '+o.label+'已經和快照相同，不用還原','success');return{changes:0};}
   const fmt=x=>x===undefined?'<span class="km-au-nil">空白</span>':_kpiEscAttr(typeof x==='number'?fmtN(x):x);
   const grp=KPI_GROUPS.find(g=>g.key==='coupang');
   const fl=k=>((grp.manual.find(f=>f.k===k)||grp.formula.find(f=>f.k===k)||{}).l)||k;
   const lbl=p=>p[0]==='coupang'?_kpiShopLabel(p[1])+' '+fl(p[2]):p.join(' › ');
   const rows=changes.map(c=>`<tr><td>${_kpiEscAttr(lbl(c.p))}</td><td class="km-n">${fmt(c.from)}</td><td class="km-au-arrow">→</td><td class="km-n km-au-val">${c.to===undefined?'（刪除）':c.tagOnly?fmt(c.to)+'<div class="km-au-note">值不變，只清「自動」標籤</div>':fmt(c.to)}</td></tr>`).join('');
   return new Promise(resolve=>{
-    App.openModal({title:'還原酷澎 '+month.replace('-','/')+' 到帶入前',width:'720px',
+    App.openModal({title:'還原'+o.label+' '+month.replace('-','/')+' 到帶入前',width:'720px',
       bodyHtml:`<div class="km-au"><div class="km-au-sub">快照：${_kpiEscAttr(snap.by||'?')} ${snap.atMs?_kpiFmtTime(snap.atMs):''} · 會改 <b>${changes.length}</b> 格（一次寫入）</div>
         <div class="km-tablewrap"><table class="km-au-tbl"><thead><tr><th>格子</th><th class="km-n">目前值</th><th></th><th class="km-n">還原成</th></tr></thead><tbody>${rows}</tbody></table></div></div>`,
       saveLabel:'確認還原 '+changes.length+' 格',
       onCancel:()=>resolve({cancelled:true}),
       onSave:()=>{
         kpiWriteCell(month,changes.map(c=>[c.p,c.to,c.to===undefined?undefined:{src:'restore'}])).then(ok=>{
-          if(typeof showToast==='function')showToast(ok?'已還原酷澎 '+month+'（'+changes.length+' 格）':'還原失敗，請看紅色格子',ok?'success':'error');
+          if(typeof showToast==='function')showToast(ok?'已還原'+o.label+' '+month+'（'+changes.length+' 格）':'還原失敗，請看紅色格子',ok?'success':'error');
           resolve({changes:changes.length,ok});
         });
         if(document.getElementById('kpi-tab-content'))renderKpiTab();
@@ -28981,6 +29156,24 @@ function cupBuyoutBillRecord(parsed, meta){
     bySku, poCount:P.poCount, skuCount:P.skuCount, qty:P.qty, taxed:P.taxed, untaxed:P.untaxed, tax:P.tax, deduct:null,
     file:String(M.file||''), at:M.at, by:String(M.by||'') };
 }
+// KPI「酷澎買斷」從帳單帶入的值（2026-12-03 塊 3；Gini 定案）：doc＝app/coupang_buyout 整份（bills＋map），costMap＝共用成本表。
+//   qty＝PO 張數、rev＝帳單含稅合計、cost＝Σ 成本×件數（同買斷分頁 cupBuyoutReport）、fee＝0（買斷沒有平台費；應扣除還沒做）。稅金不在這裡：KPI 公式算。
+//   🔴 任何 SKU 缺對照或缺成本 ⇒ 整張不帶（ok:false、missing 列出），不要只帶一部分成本。
+//   回 {ok:true, month, billNo, billDate, file, qty, rev, cost, fee, untaxed, tax, skuCount, units}
+//    或 {ok:false, noBill|costNotReady|missing, why}
+function coupangBuyoutKpiFromBill(month, doc, costMap){
+  const bills=(doc&&doc.bills&&typeof doc.bills==='object')?doc.bills:{};
+  if(!_cupBuyHas(bills, month)||!bills[month]) return { ok:false, noBill:true, month, why:'這個月沒有買斷帳單', missing:[] };
+  const bill=bills[month];
+  if(!costMap||typeof costMap!=='object'||!Object.keys(costMap).length) return { ok:false, costNotReady:true, month, why:'成本表還沒載入', missing:[] };
+  const map=(doc&&doc.map&&typeof doc.map==='object')?doc.map:{};
+  const R=cupBuyoutReport(bill, map, costMap), T=R.totals;
+  const head={ month, billNo:String(bill.billNo==null?'':bill.billNo), billDate:String(bill.billDate||''), file:String(bill.file||''),
+    untaxed:Number(bill.untaxed)||0, tax:Number(bill.tax)||0, skuCount:T.skuCount, units:T.qty };
+  const missing=R.rows.filter(r=>r.status!=='ok').map(r=>({ sku:r.sku, name:r.name, why:r.status==='noMap'?'缺對照':'缺成本', origin:r.origin, qty:r.qty, taxed:r.taxed }));
+  if(missing.length) return Object.assign({ ok:false, missing, why:'有 '+missing.length+' 個 SKU 缺對照或缺成本，不能帶入（請先到 淨利表 → 酷澎 → 買斷 補）' }, head);
+  return Object.assign({ ok:true, missing:[], qty:T.poCount, rev:T.taxed, cost:T.cost, fee:0 }, head);
+}
 /* ═══ CUP-BUYOUT-PURE-END ═══ */
 
 // ═══════════ 酷澎「買斷」分頁（2026-12-03 塊 2：上傳帳單＋報表＋SKU 對照）═══════════
@@ -29026,6 +29219,9 @@ function cupBuyEnsureSub(){
 }
 // 快照到了：報表分頁整個重畫（正在輸入對照時延後）；上傳分頁只重畫預覽（檔案選擇不能重畫，會被清掉）
 function cupBuyOnDoc(){
+  // 塊 3：酷澎總表的買斷卡、KPI 酷澎組的「從買斷帳單帶入」也讀這份 ⇒ 開著就跟著重畫（兩邊都有自己的輸入中延後）
+  try{ cupOvRedrawIfActive(); }catch(e){}
+  try{ if(document.getElementById('kpi-tab-content')&&_kpiFillGroup==='coupang') _kpiRefreshViews(); }catch(e){}
   if(!_cupBuyActive()) return;
   if(_cupBuy.sub==='upload'){ cupBuyRenderPreview(); return; }
   cupBuyRedrawIfActive();
@@ -29292,8 +29488,9 @@ function cupBuyExportExcel(){
 //   false＝換回真的物件、清掉記憶體資料、重新訂閱。
 if(typeof location!=='undefined' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
   window.__cupBuyoutMock=function(mode){
-    const resub=()=>{ try{ if(_cupBuy.unsub) _cupBuy.unsub(); }catch(e){} _cupBuy.unsub=null; _cupBuy.subbed=false; _cupBuy.doc=null; _cupBuy.docErr=''; _cupBuy.result=null;
-      if(_cupBuyActive()){ cupBuyEnsureSub(); cupBuyRender(); } };
+    const resub=()=>{ const was=_cupBuy.subbed; try{ if(_cupBuy.unsub) _cupBuy.unsub(); }catch(e){} _cupBuy.unsub=null; _cupBuy.subbed=false; _cupBuy.doc=null; _cupBuy.docErr=''; _cupBuy.result=null;
+      if(was||_cupBuyActive()) cupBuyEnsureSub();   // 塊 3：KPI／總表也會開訂閱 ⇒ 原本有訂閱就換訂
+      if(_cupBuyActive()) cupBuyRender(); };
     if(mode===false||mode==null){
       if(_cupBuyMock){ window.__cloudCoupangBuyout=_cupBuyMock.real; _cupBuyMock=null; }
       resub(); return '已關閉模擬模式';
@@ -32479,7 +32676,7 @@ window.__cupOvSnap=function(month){ const o={ month };
   return o; };
 
 // ══════ 酷澎｜總表（2026-11-19，Vanessa；照 pchomeRenderOverview：月份 → 口徑說明 → 提示 → 四張大數字卡 → 各通路分析 → 趨勢／淨利率 → 營收佔比／通路比較 → 銷量 Top 10）══════
-//   口徑＝淨利表（cupOvShopData，跟個別通路頁上方五張卡同一套），好麻吉＋露營館合計；買斷沒有淨利表資料，只放一張空卡。🔴 不讀 KPI 月結表。
+//   口徑＝淨利表（cupOvShopData，跟個別通路頁上方五張卡同一套），好麻吉＋露營館合計；買斷另放一張卡（cupOvBuyCardHTML：該帳月帳單的未稅營收／淨利／淨利率，不併進合計）。🔴 不讀 KPI 月結表。
 //   重畫：酷澎報表、共用成本表、商品主檔三種雲端資料到達都重畫（cupOvRedrawIfActive）；成本表或報表還沒到 ⇒ 顯示載入中，不把「缺成本」當結果。
 //   樣式用現成的 mm-*；通路顏色與少數間距在 css/profit.css 的 cup-ov-*（不寫 inline style）。
 const CUP_OV_COLOR={ '麻吉':'#c0392b', '露營館':'#1d4ed8' };   // 圖表用；同通路列那兩個點（CSS 的 --cup-maji／--cup-luying 同值）。露營館的藍＝首頁「酷澎露營館」（app.js PLATFORM）
@@ -32510,13 +32707,27 @@ function cupOvGoShop(shop){
   setCoupangShop(shop, b||null);
 }
 function _cupOvMarginCls(v){ return v>=25?'cup-ov-m-good':(v>=15?'cup-ov-m-mid':'cup-ov-m-bad'); }   // 門檻同 MOMO（≥25 綠／≥15 橘／其他紅）
+// 酷澎總表的買斷卡：總表選的月份＝買斷帳月（帳單編制日的年月），數字同買斷分頁（cupBuyoutReport：未稅營收、淨利、淨利率）。只讀。
+//   沒有帳單 ⇒「本月沒有買斷帳單」；資料還沒到 ⇒ 載入中（到了 cupBuyOnDoc 會重畫總表）；有 SKU 缺對照／缺成本 ⇒ 淨利偏高的提醒（同買斷分頁）。
+function cupOvBuyCardHTML(month, spanCls){
+  const esc=_cupBuyEsc, btn='<button class="mm-anlz-btn" onclick="setCoupangShop(\'買斷\')">查看 買斷</button>';
+  const empty=t=>'<div class="mm-anlz-card empty'+spanCls+'"><div class="mm-anlz-head"><span class="mm-anlz-dot cup-ov-dot-none"></span><span class="mm-anlz-name muted">買斷</span></div>'
+    +'<div class="mm-anlz-sugg"><div class="mm-anlz-empty-hint">'+t+'</div></div>'+btn+'</div>';
+  try{ cupBuyEnsureSub(); }catch(e){}
+  const w=cupBuyWaiting(); if(w) return empty(esc(w.err?('買斷資料讀取失敗：'+w.err):w.wait));
+  const bill=month&&_cupBuyHas(cupBuyBills(),month)?cupBuyBills()[month]:null;
+  if(!bill) return empty('本月沒有買斷帳單');
+  const T=cupBuyReportOf(month).totals, miss=T.noMap+T.noCost;
+  const tone=cupRateTone(T.rate), tcls=tone?' class="cup-ov-m-'+tone+'"':'';
+  return '<div class="mm-anlz-card'+spanCls+'"><div class="mm-anlz-head"><span class="mm-anlz-dot sdot-cup-buyout"></span><span class="mm-anlz-name">買斷</span></div>'
+    +'<div class="mm-anlz-metrics">未稅營收 <b>'+momoMoney(T.untaxed)+'</b>　淨利 <b>'+momoMoney(T.net)+'</b>　淨利率 <b'+tcls+'>'+_cupBuyPct(T.rate)+'</b></div>'
+    +'<div class="mm-anlz-sugg">'+(miss?'<div class="mm-anlz-sg">⚠ 缺 <b>'+miss+'</b> 個 SKU 的對照或成本，淨利偏高</div>':'')
+    +'<div class="cup-ov-buy-foot">帳單 '+esc(bill.billNo)+' · 帳月＝帳單編制日（'+esc(bill.billDate||'—')+'）· 不算進上面的合計</div></div>'+btn+'</div>';
+}
 function cupOvAnlzCardHTML(it, span){
   const esc=_momoEsc, shop=it.shop, disp=cupShopDisplay(shop), spanCls=span?' mm-anlz-span':'';
   const head=(muted)=>'<div class="mm-anlz-head"><span class="mm-anlz-dot '+(CUP_OV_DOTCLS[shop]||'cup-ov-dot-none')+'"></span><span class="mm-anlz-name'+(muted?' muted':'')+'">'+esc(disp)+'</span></div>';
-  if(it.buyout){   // 買斷：沒有淨利表資料，空卡、不放按鈕
-    return '<div class="mm-anlz-card empty'+spanCls+'"><div class="mm-anlz-head"><span class="mm-anlz-dot cup-ov-dot-none"></span><span class="mm-anlz-name muted">買斷</span></div>'
-      +'<div class="mm-anlz-sugg"><div class="mm-anlz-empty-hint">買斷還沒有淨利表資料，數字請看 KPI 月結表。</div></div>'
-      +'<button class="mm-anlz-btn" onclick="setCoupangShop(\'買斷\')">查看 買斷</button></div>'; }
+  if(it.buyout) return cupOvBuyCardHTML(it.month, spanCls);   // 買斷（2026-12-03 塊 3）：該帳月的帳單數字；總表合計照舊不含買斷
   if(!it.anlz.hasProducts){   // 這一館這個月沒有訂單報表
     return '<div class="mm-anlz-card empty'+spanCls+'">'+head(true)
       +'<div class="mm-anlz-sugg"><div class="mm-anlz-empty-hint">這個月沒有訂單報表</div></div>'
@@ -32575,7 +32786,7 @@ function cupRenderOverview(){
     if(!ptSuppressed){ const pt=prevShop[sh]; prevMargin=(pt&&pt.has&&pt.rate!=null)?pt.rate:null; if(prevMargin==null) ptSuppressed=true; }
     return { shop:sh, anlz, shopT:perShop[sh], prevMargin, ptSuppressed }; });
   items.sort((a,b)=>((a.anlz.hasProducts?0:1)-(b.anlz.hasProducts?0:1))||(b.anlz.topImpact-a.anlz.topImpact));
-  items.push({ buyout:true });
+  items.push({ buyout:true, month:m });
   const odd=items.length%2===1, anlzCards=items.map((it,i)=>cupOvAnlzCardHTML(it, odd&&i===items.length-1)).join('');
   const totalMissN=items.reduce((a,it)=>a+((it.anlz&&it.anlz.missN)||0),0);
   const anlzSection='<div class="mm-anlz-wrap"><div class="mm-anlz-title">各通路分析</div><div class="mm-anlz-grid">'+anlzCards+'</div><div class="mm-anlz-foot">依影響金額排序 · 缺成本共 '+totalMissN+' 項'+(open?' · ⚠ 本月未完·未產出成長/衰退':'')+'</div></div>';
@@ -36870,7 +37081,7 @@ Object.assign(window, {
   toggleKpiGroup,editKpiFieldNote,__kpiSmokeTest,setKpiYM,
   kpiOpenFill,kpiCloseFill,kpiFillPickGroup,kpiFillFocus,kpiFillBlur,kpiFillKey,kpiFillPaste,kpiFillDownloadExcel,
   kpiAnomToggle,kpiAnomFocus,kpiAnomGuide,kpiAnomAck,__kpiAnomalyReport,kpiAckToggle,kpiAckOnlyToggle,__kpiAckReport,   // 填寫模式異常警示：標題按鈕／清單／ⓘ 警示規則的 inline onclick＋Console 只讀觀測點
-  kpiMomoAutoFill,kpiAutoChk,kpiShopeeAutoFill,kpiFridayUpload,kpiFridayAutoFill,__kpiFridayRestore,__kpiFridayRestoreI,fridayKpiFromRecon,fridayParseWorkbook,kpiFridayOpenMissingCostPanel,kpiFridayMissCostSave,kpiBooksUpload,kpiBooksAutoFill,__kpiBooksRestore,kpiBooksOpenMissingCostPanel,kpiBooksMissCostSave,booksKpiFromRecon,booksParseWorkbook,kpiPchomeAutoFill,__kpiPchomeRestore,pchomeKpiFromRecon,kpiCoupangAutoFill,__kpiCoupangRestore,coupangKpiFromProfit,__cupKpiReturnsDiff,kpiCoupangOpenMissingCostPanel,kpiCoupangMissCostSave,kpiYearDownloadExcel,__kpiShopeeRestore,__kpiShopeeFeeMigrate,__kpiMomoAutofillBacktest,__kpiMomoRestore,kpiInfoPos,__kpiMomoMaterialMigrate,__kpiMomoTaxMigrate,__kpiMaterialClear,__kpiMaterialClearRestore,__kpiCommonRegressionSnap,__kpiShopeeRegressionSnap,__shopRateRegressionSnap,__unsoldRegressionSnap,openUnsoldModal,closeUnsoldModal,unsoldSetMonth,unsoldReload,unsoldExportExcel,__shopeeUnsoldSnap,openZeroSalesModal,closeZeroSalesModal,zeroSalesSetMonth,zeroSalesExportExcel,__momoZeroSnap,openCoupangZeroModal,closeCoupangZeroModal,coupangZeroSetMonth,coupangZeroExportExcel,__cupZeroSnap,cupZeroOptlogAdd,cupZeroOptlogDelete,cupZeroOptlogCellEdit,cupZeroOptlogCellSave,cupZeroOptlogCellCancel,cupZeroOptlogCellDraft,cupZeroOptlogListOpen,cupZeroOptlogListClose,__cupZeroOptlogSnap,openPchomeZeroModal,closePchomeZeroModal,pchomeZeroSetMonth,pchomeZeroExportExcel,__pchomeZeroSnap,__kpiShopeeTaxInMigrate,__kpiShopeeTaxInRestore,__kpiCommonTaxInMigrate,__kpiCommonTaxInRestore,
+  kpiMomoAutoFill,kpiAutoChk,kpiShopeeAutoFill,kpiFridayUpload,kpiFridayAutoFill,__kpiFridayRestore,__kpiFridayRestoreI,fridayKpiFromRecon,fridayParseWorkbook,kpiFridayOpenMissingCostPanel,kpiFridayMissCostSave,kpiBooksUpload,kpiBooksAutoFill,__kpiBooksRestore,kpiBooksOpenMissingCostPanel,kpiBooksMissCostSave,booksKpiFromRecon,booksParseWorkbook,kpiPchomeAutoFill,__kpiPchomeRestore,pchomeKpiFromRecon,kpiCoupangAutoFill,__kpiCoupangRestore,kpiCoupangBuyoutAutoFill,kpiCoupangBuyoutGoFix,__kpiCoupangBuyoutRestore,__kpiCoupangBuyoutAutoSnap,coupangBuyoutKpiFromBill,coupangKpiFromProfit,__cupKpiReturnsDiff,__kpiCoupangAutoSnap,kpiCoupangOpenMissingCostPanel,kpiCoupangMissCostSave,kpiYearDownloadExcel,__kpiShopeeRestore,__kpiShopeeFeeMigrate,__kpiMomoAutofillBacktest,__kpiMomoRestore,kpiInfoPos,__kpiMomoMaterialMigrate,__kpiMomoTaxMigrate,__kpiMaterialClear,__kpiMaterialClearRestore,__kpiCommonRegressionSnap,__kpiShopeeRegressionSnap,__shopRateRegressionSnap,__unsoldRegressionSnap,openUnsoldModal,closeUnsoldModal,unsoldSetMonth,unsoldReload,unsoldExportExcel,__shopeeUnsoldSnap,openZeroSalesModal,closeZeroSalesModal,zeroSalesSetMonth,zeroSalesExportExcel,__momoZeroSnap,openCoupangZeroModal,closeCoupangZeroModal,coupangZeroSetMonth,coupangZeroExportExcel,__cupZeroSnap,cupZeroOptlogAdd,cupZeroOptlogDelete,cupZeroOptlogCellEdit,cupZeroOptlogCellSave,cupZeroOptlogCellCancel,cupZeroOptlogCellDraft,cupZeroOptlogListOpen,cupZeroOptlogListClose,__cupZeroOptlogSnap,openPchomeZeroModal,closePchomeZeroModal,pchomeZeroSetMonth,pchomeZeroExportExcel,__pchomeZeroSnap,__kpiShopeeTaxInMigrate,__kpiShopeeTaxInRestore,__kpiCommonTaxInMigrate,__kpiCommonTaxInRestore,
   saveAnaThresh,saveCustomAnaRules,saveCustomGrowthRules,saveEdits,saveGroupAdsMeta,
   saveGrowthSettings,saveGrowthThresh,saveNotes,saveSummaryRows,saveTagFilters,setColFilter,
   closeCoupangDist,closeCoupangUpload,generateCoupang,cupGeneratePreview,cupCancelUpload,cupSyncToCloud,onCupPiMasterFile,cupApplyProductsMaster,cupCancelProductsMaster,onCoupangFile,onCupHalfChange,onCupMonthChange,onCupNoteChange,openCoupangDist,openCoupangUpload,setCoupangShop,setKpis,setMomoShop,setShop,restoreProfitView,setSort,setSearch,searchInput,setSearchScope,searchClear,setSpin,setTagFilter,shopHTML,showMapWarnBanner,showReconcileDetail,splitCSV,

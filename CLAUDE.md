@@ -371,7 +371,7 @@ ESM 有個致命陷阱必須牢記：
   2026-11-11 拿掉酷澎（`coupangWh` / `countNoteCoupang`）：畫面不顯示、不算總計、不再寫入（正式站沒有任何月份存過值）。單位說明改「含進口稅費、運費與 5% 營業稅」；F1102 自動填的 MOMO倉改成 寄倉數 × 乙配成本（未稅）× 1.05（profit.js `MOMO_INV_TAX`），`momoWhSrc.tax:'incl'` 標示含稅，之前的自動值與手填舊月份不回頭改（可能是未稅）。
   較上月＝本月總計 − 上一個日曆月總計，任一邊空白（或沒有那個月）⇒ 不算。
   上方卡片的「本月」與走勢圖終點：`_invLatestYm`＝最新一個總計有數字（五個倉任一格有數字）的月份。
-  🔴 財務儀表板之後改讀這份文件時要用**同一條規則**，改規則兩邊一起改。財務儀表板目前仍讀舊的 Google 試算表，沒動。
+  🔴 財務儀表板之後改讀這份文件時要用**同一條規則**，改規則兩邊一起改。財務儀表板（另一個 repo）讀的是 ec-dashboard 這個 Firestore（不是舊的 Google 試算表）；改這裡的資料形狀或規則要一起看它。
   頁面是獨立路由 `inventory`（**不是部門**，不碰 `ec.departments` / `canAccessOffice`）：所有登入者可看、非 view 可編輯。
   本機測試用 `__inventoryMock(true)`（空資料）或 `__inventoryMock('demo')`（假資料），只在 localhost 生效、資料只在記憶體。
 - `app/friday_recon` — FriDay 對帳資料（2026-11-04；目前只做**主站**），**不放 app/main**。透過 `window.__cloudFridayRecon`：讀 `subscribe` / `getDoc`；寫只有 `writePaths(pairs)`（共用 `kpiWriteTo`）。入口與架構照 `app/books_recon`。
@@ -450,7 +450,7 @@ ESM 有個致命陷阱必須牢記：
   - **Console**：`__cupProductsMergeShadow(shop)`（只算）、`__cupProductsMergeEnforce(shop)`（單通路真寫、不看閘門，C3 驗收才用）、`__cupProductsState()`（含 cloud 欄位）、`__cupLastMergePlan`。本機測試 `__cupProductsMock({shop, newer, newerSkus, latestExport, fromCache, shardsSeen, from})`／`__cupProductsMock(null)`：只在 localhost／127.0.0.1 定義、只改記憶體；開著時 enforce 一律拒絕。node 測試 `scripts/coupang-products.test.cjs`。
   - **回滾**：先把閘門改回 false（只算不寫）並部署。要清雲端：刪掉 `coupang_products` 的 8 份 doc（或用 v3 備份還原），再清各電腦的 `ec_coupang_products_lastpushed|*`。程式回滾＝還原 C2／C3 的 commit（firebase.js 物件與 profit.js 要一起）。⚠ 雲端 → 本機只在本機沒有待推時才蓋，回滾不會丟掉還沒推的本機上傳。
   - 待辦：管理員容量提醒（app.js `__profitCapDocs`）還沒納入 `coupang_products/*`，目前只有 shadow log 與存檔時的每片大小。
-- `app/coupang_buyout` — 酷澎買斷（供應商後台 supplier.tw.coupang.com，酷澎向我們進貨）淨利表資料，**不放 app/main**。2026-12-03 塊 1＝解析純函式與雲端物件；塊 2＝淨利表酷澎「買斷」分頁（上傳帳單、報表、SKU 對照、匯出），見下方「買斷分頁」。KPI 帶入還沒做。
+- `app/coupang_buyout` — 酷澎買斷（供應商後台 supplier.tw.coupang.com，酷澎向我們進貨）淨利表資料，**不放 app/main**。2026-12-03 塊 1＝解析純函式與雲端物件；塊 2＝淨利表酷澎「買斷」分頁（上傳帳單、報表、SKU 對照、匯出），見下方「買斷分頁」；塊 3＝KPI「從買斷帳單帶入」＋酷澎總表買斷卡，見下方「KPI 帶入」。
   - 來源＝每月帳單「下載明細」Excel（欄位 Grouping No.＝帳單號碼／PO No.／Sku No.／Sku Name／Unit Price(With VAT)／Inbound Qty／Adjust Qty／Total Qty，全是文字；沒有日期、沒有原廠編號）。帳單計的是入庫批次，同一張 PO 可能拆在兩個月的帳單。
   - 解析：profit.js `cupBuyoutParseBill(rows)`（`CUP-BUYOUT-PURE-BEGIN/END`，node 測試 `scripts/coupang-buyout.test.cjs`）：前 10 列靠欄名找標題列、文字轉數字（去逗號／空白／NT$）、按 SKU 合併；有問題回 `ok:false` 與 `problems`（帶列號），有問題的列不算進合計。
     🔴 單價是**含稅**；未稅＝整張帳單含稅合計 ÷1.05 再四捨五入（不要逐列先除），金額用「分」整數加總。11 月帳單 119609：91 件、7 張 PO、5 個 SKU、含稅 13,184／未稅 12,556／稅 628。
@@ -467,6 +467,13 @@ ESM 有個致命陷阱必須牢記：
     - **SKU 對照**：報表表格原廠編號欄的 ✎（`cupBuyMapSave`）：自動轉大寫、去前後空白、中間不能有空白、≤40 字（`cupBuyoutMapCheck`）；成本表沒有這個編號要再按一次「存」確認。寫 `['map',sku]`（第一次也帶 SEED）。
     - 唯讀：`cupBuyConfirmSave`、`cupBuyMapSave` 第一行 `_roSyncBlocked`，也在 app.js `__RO_WRITE_RE`；其他（切分頁、選檔、填日期、匯出）是檢視。
     - 本機測試 `__cupBuyoutMock(true|'readback-fail'|'readback-error'|'blocked'|false)`：只在 localhost／127.0.0.1 定義，換成記憶體裡的假物件（畫面上方「模擬模式」橫幅），重新整理就清掉。沒有新增雲端物件或寫入方法（本機防寫仍是 36／56）。
+  - **KPI 帶入**（塊 3，profit.js；純函式 `coupangBuyoutKpiFromBill(月, doc, costMap)` 在 CUP-BUYOUT-PURE）：KPI 填寫模式酷澎群組「從淨利表帶入」旁邊多一顆「從買斷帳單帶入」（`kpiCoupangBuyoutAutoFill`）。**不加進 `KPI_COUPANG_SHOPS`／`KPI_COUPANG_PROFIT_SHOP`**，用 `KPI_COUPANG_BUYOUT_SHOP`＋`KPI_COUPANG_BUYOUT_AUTO_FIELDS`（qty／rev／cost／fee）。
+    - 只寫 ≥ 2026-07（`KPI_COUPANG_SINCE`）、帳月有帳單的月份；稅金不寫（公式）；fee 寫 0（填寫進度把空白當沒填，健檢 `_hlFillDone` 要四格齊）。任何 SKU 缺對照／缺成本 ⇒ 整組不帶入、預覽列出 SKU＋「到買斷分頁補」（`kpiCoupangBuyoutGoFix`），不部分帶入。成本表還沒到 ⇒ 等（最多 15 秒）。
+    - 2026-10 沒有明細：`KPI_COUPANG_BUYOUT_NOBILL_NOTE` 預覽提示手填 8,217（未稅 7,826＋稅 391），不寫。
+    - 快照 `snapshots.{月}.preAutofillCoupangBuyout`、還原 `__kpiCoupangBuyoutRestore(月)`（只動酷澎買斷格）；🔴 商城的 `__kpiCoupangRestore` 改成**略過酷澎買斷格**（它的快照是整組酷澎，原本會把買斷手填值刪掉）。兩支共用 `_kpiCupRestoreRun`。
+    - meta `{src:'auto', from:'coupang-buyout:{月}:{帳單號}', val}`；帳單或對照變了 ⇒ 預覽「來源已更新」、按鈕旁黃字（共用 `_kpiAutoMark`，商城也走它，邏輯沒變）。買斷文件更新時 `cupBuyOnDoc` 會重畫 KPI 酷澎群組與酷澎總表。
+    - 帶入沒有加進 `__RO_WRITE_RE`（跟商城 `kpiCoupangAutoFill` 一樣，靠函式自己檢查唯讀＋本機防護）。Console 只讀：`__kpiCoupangBuyoutAutoSnap(from,to)`、`__kpiCoupangAutoSnap(from,to)`（商城帶入計畫，改前改後比對用）。
+  - **酷澎總表買斷卡**（`cupOvBuyCardHTML`）：總表選的月份＝買斷帳月，顯示未稅營收、淨利、淨利率（同買斷分頁 `cupBuyoutReport`）＋「查看 買斷」；沒有帳單「本月沒有買斷帳單」、有缺對照／成本加一行提醒。🔴 總表合計、圖表、分析規則**照舊不含買斷**。
   - 定案（Gini 2026-12-03）：KPI 酷澎買斷 rev＝帳單含稅、稅金不寫（公式）、qty＝PO 張數、cost＝Σ 成本×件數、fee＝應扣除（沒有就 0），2026-06 以前手填值不覆蓋；2026-10 沒有明細，KPI 手填 rev 8,217（帳單 116623 含稅）。不做優化紀錄、工作日誌；酷澎總表不併入買斷。
 - **酷澎第二館＝playbox 玩樂盒子**（2026-11-23 確認；「MOUNTAINLIFE 露營館」已停、沒有營收）：
   - 淨利表／KPI／健檢的「露營館」＝playbox 玩樂盒子（**只改顯示名，資料 key 不動**）：顯示「玩樂」「商城-玩樂」（`CUP_SHOP_DISPLAY`、`KPI_SHOP_LABELS`、分頁按鈕、酷澎總表文字、health.js label）；
@@ -486,7 +493,7 @@ ESM 有個致命陷阱必須牢記：
     🔴 外層列的調整欄（`onCupPageNoteChange`）只是對每個成員呼叫單筆的 `onCupNoteChange`，不可以另寫寫入路徑；成員內容不一致時顯示「各規格不同（N 筆）」、不能直接改。
   - **個別通路頁的動銷率卡**（`cupRenderSellThrough`）：大字「33.4% (466 / 1,396)」、第二行比上月（上月訂單報表 × **同一份目前清單**，▲綠▼紅）、卡片下方一行「動銷率來源」（`#cup-st-src-{通路}`）。
     算法仍是 `cupProductsListed`＋`cupSellThroughCalc`，通路健檢的 `__healthCoupangSt` 沒動；雲端主檔晚到只重畫這一格與來源行（`_cupStArgs`）。
-  - **酷澎｜總表**（`cupRenderOverview`，照 `pchomeRenderOverview`；樣式用現成的 `mm-*`，通路顏色等少數在 `cup-ov-*`）：🔴 **淨利表口徑、不讀 KPI 月結表**——好麻吉＋露營館合計，不含買斷（只放一張空卡），也不含 KPI 另外扣的耗材與退貨運費；舊的 KPI 版卡片與「原始表格」已移除。
+  - **酷澎｜總表**（`cupRenderOverview`，照 `pchomeRenderOverview`；樣式用現成的 `mm-*`，通路顏色等少數在 `cup-ov-*`）：🔴 **淨利表口徑、不讀 KPI 月結表**——好麻吉＋露營館合計，不含買斷（買斷另放一張卡、不算進合計，見 `app/coupang_buyout`），也不含 KPI 另外扣的耗材與退貨運費；舊的 KPI 版卡片與「原始表格」已移除。
     數字來自 `cupOvShopData(通路, 月)`（＝個別通路頁五張卡同一套 `cupEnrichRows`→`cupKpi`＋動銷率）；分析卡 `cupShopAnalysis` 是規則 1～5（門檻共用 `MOMO_ANALYSIS_CFG`，純函式在 `CUP-OV-PURE-BEGIN/END`）：規則 3 的上月淨利率是用目前成本回算（成本沒有歷史版本），規則 4 斷貨只在該通路最新一個有報表的月份產出（庫存是清單當下的數字）。
     重畫：`coupangReportReady`／`momoCostByOriginReady`／`coupangProductsCloudReady` 與成本表接上雲端時（`cupOvRedrawIfActive`）；成本表或報表沒到齊顯示載入中，不把「缺成本」當結果。趨勢圖涵蓋的月份有舊格式報表（`_cupRowsOld`）時頁首黃字提醒。
     新增酷澎通路要改 `CUP_OVERLAP_SHOPS`、`CUP_OV_COLOR`／`CUP_OV_DOTCLS` 與 css 的 `--cup-*`。Console 只讀 `__cupOvSnap('YYYY-MM')`；node 測試 `scripts/coupang-overview.test.cjs`。
