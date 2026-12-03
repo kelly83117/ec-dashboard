@@ -2431,6 +2431,11 @@ td .km-cmp,.km-sub .km-cmp{display:inline;margin:0;}
 .cup-st-flat{color:var(--text-muted);}
 .cup-st-src{margin-bottom:4px;font-size:11px;line-height:1.6;color:var(--text-muted);}
 .cup-st-src:empty{display:none;}
+/* 酷澎訂單檔暫定版／最終版提示（2026-12-03）：通路頁分頁鈕下面；黃字沿用 .mm-banner .mm-banner-warn */
+.cup-final{margin-bottom:12px;}
+.cup-final:empty{display:none;}
+.cup-final .cup-final-warn:last-child{margin-bottom:0;}
+.cup-final-note{font-size:11px;line-height:1.6;color:var(--text-muted);}
 /* 酷澎｜總表（2026-11-19，照 MOMO／PChome 總表）：版面用現成的 mm-*，這裡只補通路顏色、淨利率三段顏色與幾個間距。不碰 --bg。 */
 :root{--cup-maji:#c0392b;--cup-luying:#1d4ed8;}   /* 同通路列那兩個點；露營館的藍＝首頁「酷澎露營館」 */
 .cup-ov-dot-maji{background:var(--cup-maji);}
