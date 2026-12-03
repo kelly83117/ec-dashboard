@@ -71,6 +71,8 @@ const ENTRIES = [
   ['function momoMoPlusCleanDirty(shop, idxList){', 'momoMoPlusCleanDirty'],
   ['window.__momoMergeEnforce=function(shop){', '__momoMergeEnforce'],
   ['window.__cupProductsMergeEnforce=function(shop){', '__cupProductsMergeEnforce'],
+  ['async function cupBuyConfirmSave(){', 'cupBuyConfirmSave'],   // 2026-12-03 酷澎買斷：存帳單（即存即寫，不經待同步）
+  ['async function cupBuyMapSave(sku){', 'cupBuyMapSave'],         // 2026-12-03 酷澎買斷：存一筆 SKU 對照
 ];
 ENTRIES.forEach(([sig, name]) => {
   const s = firstStmt(sig);

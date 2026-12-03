@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 酷澎買斷 塊 1：帳單明細解析純函式＋雲端物件的 node 測試（只讀，不寫任何檔案、不連網路、不碰 Firestore）。
+// 酷澎買斷 塊 1＋塊 2：帳單明細解析、報表／存檔檢查／對照純函式、雲端物件、商城共用小函式的 node 測試（只讀，不寫任何檔案、不連網路、不碰 Firestore）。
 //
 //   node scripts/coupang-buyout.test.cjs
 //
@@ -22,7 +22,7 @@ function between(s, a, b) {
   return s.slice(i, j + b.length);
 }
 const block = between(src, 'CUP-BUYOUT-PURE-BEGIN', 'CUP-BUYOUT-PURE-END');
-const P = new Function('/*' + block + '*/\nreturn { CUP_BUYOUT_HEADERS, CUP_BUYOUT_VAT, CUP_BUYOUT_MAP_SEED, cupBuyoutNum, cupBuyoutParseBill };')();
+const P = new Function('/*' + block + '*/\nreturn { CUP_BUYOUT_HEADERS, CUP_BUYOUT_VAT, CUP_BUYOUT_MAP_SEED, CUP_BUYOUT_SEED_BY, cupBuyoutNum, cupBuyoutParseBill, cupBuyoutAllocUntaxed, cupBuyoutReport, cupBuyoutCheckSave, cupBuyoutSeedPairs, cupBuyoutMapCheck, cupBuyoutValidDate, cupBuyoutMonthOptions, cupBuyoutBillRecord };')();
 const { cupBuyoutParseBill: parse, cupBuyoutNum: num } = P;
 
 // 純函式區塊不可以碰 DOM／Store／localStorage／雲端
@@ -188,7 +188,7 @@ ok([num('12a'), num('--'), num('1.2.3'), num('$'), num('—'), num(Infinity)].ev
   const r2 = parse([HDR, ['9', 'P', 'S', 'x', '0.1', '1', '0', '1'], ['9', 'P', 'S', 'x', '0.2', '1', '0', '1']]);
   eq(r2.taxed, 0.3, '金額用分加總，沒有浮點誤差');
 }
-eq(P.CUP_BUYOUT_MAP_SEED, { '522244896536552': 'A04-10', '522244896538361': 'H360-01' }, 'SEED 只放已確定的兩筆');
+eq(P.CUP_BUYOUT_MAP_SEED, { '522244896536552': 'A04-10', '522244896538361': 'H360-01', '522244896538351': 'H154-01', '522244896536168': 'H381-06', '522244896536170': 'H381-07' }, 'SEED＝Inna 12/3 確認的 5 筆');
 
 // ── 6. firebase.js：物件、位置、讀回比對 ──
 {
@@ -201,7 +201,19 @@ eq(P.CUP_BUYOUT_MAP_SEED, { '522244896536552': 'A04-10', '522244896538361': 'H36
   eq(methods, ['TS', 'DELETE', 'getDoc', 'subscribe', 'writePaths'], '方法只有 getDoc／subscribe／writePaths（＋常數）');
   ok(/kpiWriteTo\(cupBuyoutRef, pairs\)/.test(body) && /getDocFromServer\(cupBuyoutRef\)/.test(body), 'writePaths 共用 kpiWriteTo、寫後從伺服器讀回');
   ok(!/__cloudCoupangBuyout\.(subscribe|writePaths|getDoc)\(/.test(fb), 'firebase.js 沒有訂閱或呼叫它（本塊不訂閱）');
-  ok(!/__cloudCoupangBuyout/.test(src), 'profit.js 沒有呼叫端（本塊不接畫面）');
+  // 塊 2：profit.js 的呼叫端只用 getDoc／subscribe／writePaths；writePaths 只在兩支存檔函式裡，而且兩支第一個敘述都是 _roSyncBlocked
+  const ui = src.slice(src.indexOf("const CUP_BUYOUT_TAB='買斷';"), src.indexOf('function setCoupangShop(shop,btn){'));
+  ok(ui.length > 1000 && ui.includes('window.__cloudCoupangBuyout'), '買斷分頁區段在 setCoupangShop 前面');
+  const uses = [...ui.matchAll(/\bC\.(\w+)\(/g)].map(m => m[1]);
+  ok(uses.length > 0 && uses.every(u => ['getDoc', 'subscribe', 'writePaths'].includes(u)), 'profit.js 對買斷物件只呼叫 getDoc／subscribe／writePaths', uses.join(','));
+  const fnOf = idx => { const st = Math.max(src.lastIndexOf('\nasync function ', idx), src.lastIndexOf('\nfunction ', idx)); return src.slice(st + 1, src.indexOf('(', st)); };
+  eq([...src.matchAll(/\bC\.writePaths\(/g)].map(m => fnOf(m.index)), ['async function cupBuyMapSave', 'async function cupBuyConfirmSave'], 'writePaths 只在 cupBuyMapSave、cupBuyConfirmSave');
+  ['cupBuyMapSave', 'cupBuyConfirmSave'].forEach(n => { const i = src.indexOf('\nasync function ' + n + '('); const body = src.slice(src.indexOf('{', i) + 1, src.indexOf('{', i) + 80).trim();
+    ok(body.startsWith("if(_roSyncBlocked('" + n + "')) return;"), n + '：第一個敘述是 _roSyncBlocked', body); });
+  eq((src.match(/C\.getDoc\('server'\)/g) || []).length, 2, "兩支存檔都先 getDoc('server') 讀伺服器現值");
+  ok(!/__cloudCoupangBuyout\.(writePaths|subscribe|getDoc)\(/.test(src), 'profit.js 不直接呼叫 window.__cloudCoupangBuyout.xxx(（一律先取 C 再判斷有沒有）');
+  eq((src.match(/window\.__cloudCoupangBuyout=/g) || []).length, 2, '換掉雲端物件只有 __cupBuyoutMock 的開與關兩處');
+  ok(src.includes("if(typeof location!=='undefined' && /^(localhost|127\\.0\\.0\\.1)$/.test(location.hostname)){\n  window.__cupBuyoutMock=function"), '__cupBuyoutMock 只在 localhost／127.0.0.1 定義');
   // 抽 cupBuyoutSame 跑
   const a = fb.indexOf('  const cupBuyoutSame = '), b = fb.indexOf('\n  };\n', a);
   const same = new Function('KPI_TS', 'KPI_DELETE', fb.slice(a, b + 5) + '\nreturn cupBuyoutSame;');
@@ -215,6 +227,123 @@ eq(P.CUP_BUYOUT_MAP_SEED, { '522244896536552': 'A04-10', '522244896538361': 'H36
   ok(S(undefined, DEL) && !S(1, DEL), 'DELETE ⇒ 要不存在');
   ok(S({ x: 1 }, { x: 1, y: DEL }), '物件裡的 DELETE 不算 key');
   ok(S('A04-10', 'A04-10') && !S('A04-10 ', 'A04-10') && !S([1, 2], [1]), '字串、陣列長度');
+}
+
+// ── 8. 塊 2 純函式：分攤、報表、存檔內容、存檔檢查、SEED、對照、帳月 ──
+{
+  const B = parse(SAMPLE);
+  const al = P.cupBuyoutAllocUntaxed(B.bySku, B.untaxed);
+  eq(al, { '522244896536168': 2552, '522244896536170': 2552, '522244896536552': 4556, '522244896538351': 1486, '522244896538361': 1410 }, '11 月分攤（照含稅比例、最後一個吸收尾差）');
+  eq(Object.values(al).reduce((t, x) => t + x, 0), 12556, '分攤加總＝帳單未稅 12,556');
+  eq(P.cupBuyoutAllocUntaxed({ b: { taxed: 10 }, a: { taxed: 10 }, c: { taxed: 10 } }, 100), { a: 33, b: 33, c: 34 }, '三等分：尾差給代碼最後一個');
+  eq(P.cupBuyoutAllocUntaxed({ a: { taxed: 0 }, b: { taxed: 0 } }, 0), { a: 0, b: 0 }, '含稅 0');
+  eq(P.cupBuyoutAllocUntaxed({ a: { taxed: 0 }, b: { taxed: 0 } }, 5), { a: 0, b: 5 }, '含稅合計 0 ⇒ 全部給最後一個');
+  eq(P.cupBuyoutAllocUntaxed({ a: { taxed: 13184 } }, 12556), { a: 12556 }, '單一 SKU');
+  eq(P.cupBuyoutAllocUntaxed({}, 100), {}, '沒有 SKU');
+  { let badN = 0;
+    for (let t = 0; t < 300; t++) { const o = {}; const n = 1 + (t % 7);
+      for (let k = 0; k < n; k++) o['s' + k] = { taxed: ((t * 37 + k * 101) % 997) + 0.5 * (k % 2) };
+      const tot = Object.values(o).reduce((x, y) => x + y.taxed, 0), U = Math.round(tot * 100 / 105);
+      if (Object.values(P.cupBuyoutAllocUntaxed(o, U)).reduce((x, y) => x + y, 0) !== U) badN++; }
+    eq(badN, 0, '亂數 300 組：分攤加總都＝未稅'); }
+
+  const rec = P.cupBuyoutBillRecord(B, { billDate: '2026-11-30', file: 'template_119609.xlsx', at: 1764500000000, by: 'Keani' });
+  const walk = (o, p) => { if (o === undefined) return [p]; if (o && typeof o === 'object') return Object.keys(o).flatMap(k => walk(o[k], p + '.' + k)); return []; };
+  eq(walk(rec, 'rec'), [], '存檔內容沒有 undefined（Firestore 不收）');
+  eq(Object.keys(rec), ['billNo', 'billDate', 'rows', 'bySku', 'poCount', 'skuCount', 'qty', 'taxed', 'untaxed', 'tax', 'deduct', 'file', 'at', 'by'], '存檔欄位＝CLAUDE.md 寫的形狀');
+  eq(rec.rows[0], { po: '13000000619052', sku: '522244896536168', name: '兩用收納頸枕 後高款 附織帶, 藏青色, 138 x 22cm, 1套', unit: 134, inQty: 20, adjQty: 0, qty: 20 }, '逐列不存列號、帳單號');
+  eq(rec.bySku['522244896536552'], { name: '升級雙曆靜音掛鐘, 曜石黑, 1個', qty: 16, taxed: 4784, units: [299], pos: ['13000000630161', '13000000700605', '13000000702531'] }, 'bySku 不存列數');
+  eq([rec.billNo, rec.deduct, rec.untaxed, rec.taxed, rec.tax, rec.qty, rec.poCount, rec.skuCount], ['119609', null, 12556, 13184, 628, 91, 7, 5], '存檔數字');
+  rec.bySku['522244896536552'].units.push(1);
+  ok(B.bySku['522244896536552'].units.length === 1, '存檔內容是拷貝，不動解析結果');
+
+  const map = {}; Object.keys(P.CUP_BUYOUT_MAP_SEED).forEach(k => { map[k] = { origin: P.CUP_BUYOUT_MAP_SEED[k] }; });
+  const cost = { 'A04-10': 230, 'H360-01': 55, 'H154-01': 80, 'H381-06': 53, 'H381-07': 54 };   // 11/26 備份的共用成本表
+  const bill = P.cupBuyoutBillRecord(B, { billDate: '2026-11-30', at: 1, by: 'x' });
+  const R = P.cupBuyoutReport(bill, map, cost);
+  eq([R.totals.untaxed, R.totals.cost, R.totals.net, +(R.totals.rate * 100).toFixed(1), R.totals.qty, R.totals.poCount, R.totals.noMap, R.totals.noCost], [12556, 8120, 4436, 35.3, 91, 7, 0, 0], '11 月：未稅 12,556、成本 8,120、淨利 4,436、35.3%');
+  eq(R.rows.map(r => [r.sku.slice(-4), r.untaxed, r.cost, r.net, r.poCount, r.status]),
+    [['6552', 4556, 3680, 876, 3, 'ok'], ['6168', 2552, 1060, 1492, 1, 'ok'], ['6170', 2552, 1080, 1472, 1, 'ok'], ['8351', 1486, 1200, 286, 2, 'ok'], ['8361', 1410, 1100, 310, 1, 'ok']], '逐 SKU（照未稅營收大到小、同額照代碼）');
+  eq(R.rows.reduce((t, r) => t + r.net, 0), R.totals.net, '逐列淨利加總＝合計（都有成本時）');
+  const m2 = Object.assign({}, map); delete m2['522244896538351'];
+  const c2 = Object.assign({}, cost); delete c2['H381-07'];
+  const R2 = P.cupBuyoutReport(bill, m2, c2);
+  eq([R2.totals.noMap, R2.totals.noCost, R2.totals.cost, R2.totals.net, R2.totals.missUntaxed], [1, 1, 8120 - 1200 - 1080, 12556 - (8120 - 1200 - 1080), 1486 + 2552], '缺對照、缺成本各 1：不算進成本、淨利偏高、記影響營收');
+  const st = {}; R2.rows.forEach(r => { st[r.sku.slice(-4)] = [r.status, r.cost, r.net, r.rate, r.unitCost]; });
+  eq(st['8351'], ['noMap', null, null, null, null], '缺對照的列');
+  eq(st['6170'], ['noCost', null, null, null, null], '缺成本的列');
+  const one = (mp, cm) => P.cupBuyoutReport(bill, mp, cm).rows.find(r => r.sku.endsWith('6552'));
+  eq(one({ '522244896536552': { origin: '' } }, cost).status, 'noMap', 'origin 空字串＝缺對照');
+  eq(one(map, { 'A04-10': '230' }).cost, 3680, '成本表值是字串也能算');
+  eq(one(map, { 'A04-10': 'x' }).status, 'noCost', '成本表值不是數字＝缺成本');
+  eq(one(map, { 'A04-10': '' }).status, 'noCost', '成本表值空字串＝缺成本');
+  eq(one(map, { 'A04-10': 0 }).cost, 0, '成本 0 算有成本');
+  eq(one(map, { 'A04-10': 230.4 }).cost, 3686, '小數成本：單位成本×件數後才取整（同商城 cupEnrichRows）');
+  eq(P.cupBuyoutReport(bill, { constructor: { origin: 'X' } }, { toString: 1 }).totals.noMap, 5, 'map／成本表不吃原型上的 key');
+  const R0 = P.cupBuyoutReport({ untaxed: 0, bySku: {} }, {}, {});
+  eq([R0.rows.length, R0.totals.rate, R0.totals.net], [0, null, 0], '空帳單不會壞');
+
+  const CK = P.cupBuyoutCheckSave;
+  eq(CK({}, '2026-11', B), { block: [], overwrite: null }, '雲端空的 ⇒ 放行');
+  eq(CK(null, '2026-11', B), { block: [], overwrite: null }, 'doc 是 null（文件不存在）⇒ 放行');
+  eq(CK({ bills: { '2026-10': { billNo: '119609' } } }, '2026-11', B).block, ['帳單 119609 已經存在 2026-10，不能再存到 2026-11（同一張帳單只能放一個帳月）'], '同帳單號在別的帳月 ⇒ 擋');
+  eq(CK({ bills: { '2026-11': { billNo: '119609', by: 'Gini', at: 5, file: 'a.xlsx' } } }, '2026-11', B), { block: [], overwrite: { billNo: '119609', by: 'Gini', at: 5, file: 'a.xlsx', same: true } }, '同帳月同帳單 ⇒ 要勾覆蓋');
+  eq(CK({ bills: { '2026-11': { billNo: '111111' } } }, '2026-11', B).overwrite.same, false, '同帳月不同帳單 ⇒ 覆蓋（same:false）');
+  eq(CK({ bills: { '2026-10': { billNo: '116623' } } }, '2026-11', B), { block: [], overwrite: null }, '別的帳月別的帳單 ⇒ 放行');
+  eq(CK({}, '2026-13', B).block, ['帳月格式不對（要 YYYY-MM）'], '帳月不合法 ⇒ 擋');
+  eq(CK({}, '', B).block.length, 1, '沒選帳月 ⇒ 擋');
+  eq(CK({}, '2026-11', parse([HDR])).block, ['檔案有問題，不能存'], '檔案有 problem ⇒ 擋');
+
+  const sp = P.cupBuyoutSeedPairs({}, 7);
+  eq(sp.length, 5, 'map 空 ⇒ SEED 5 筆');
+  eq(sp[0], [['map', '522244896536168'], { origin: 'H381-06', name: '', by: P.CUP_BUYOUT_SEED_BY, at: 7 }], 'SEED pair 形狀（照代碼排序）');
+  eq(P.cupBuyoutSeedPairs(undefined, 7).length, 5, 'map 不存在 ⇒ SEED 5 筆');
+  eq(P.cupBuyoutSeedPairs({ x: { origin: 'Y' } }, 7), [], 'map 有任何 key ⇒ 不寫 SEED');
+  eq(P.cupBuyoutSeedPairs({}, 7, '522244896536552').map(p => p[0][1]).includes('522244896536552'), false, 'skip 的 SKU 不重複寫');
+  eq(P.cupBuyoutSeedPairs({}, 7, '522244896536552').length, 4, 'skip 之後剩 4 筆');
+
+  const MC = P.cupBuyoutMapCheck;
+  eq(MC('  a04-10 '), { ok: true, origin: 'A04-10', msg: '' }, '去頭尾空白、轉大寫');
+  ok(!MC('').ok && !MC('   ').ok && !MC(null).ok, '空白／全空白／null ⇒ 擋');
+  eq(MC('A04 10').msg, '原廠編號中間不能有空白', '中間有空白 ⇒ 擋');
+  eq(MC('x'.repeat(41)).ok, false, '太長 ⇒ 擋');
+
+  ok(P.cupBuyoutValidDate('2026-11-30') && !P.cupBuyoutValidDate('2026-11-31') && !P.cupBuyoutValidDate('2026-02-29') && P.cupBuyoutValidDate('2028-02-29') && !P.cupBuyoutValidDate('2026/11/30') && !P.cupBuyoutValidDate(''), '編制日檢查');
+  eq(P.cupBuyoutMonthOptions('2026-11-30'), ['2026-09', '2026-10', '2026-11', '2026-12'], '帳月 −2～+1');
+  eq(P.cupBuyoutMonthOptions('2026-01-05'), ['2025-11', '2025-12', '2026-01', '2026-02'], '跨年往前');
+  eq(P.cupBuyoutMonthOptions('2026-12-31'), ['2026-10', '2026-11', '2026-12', '2027-01'], '跨年往後');
+  eq(P.cupBuyoutMonthOptions('2026-11'), [], '編制日不合法 ⇒ 沒有選項');
+}
+
+// ── 9. 商城共用小函式：比上月、比率顏色、匯出寫檔，跟抽出前的寫法逐字相同 ──
+{
+  const sh = between(src, 'CUP-SHARED-PURE-BEGIN', 'CUP-SHARED-PURE-END');
+  const Q = new Function('/*' + sh + '*/\nreturn { cupCmpText, cupCmpPpText, cupRateTone, CUP_RATE_TONE_COLOR };')();
+  ok(!/document\.|window\.|Store\.|localStorage|__cloud/.test(sh.slice(sh.indexOf('*/') + 2).replace(/\/\/[^\n]*/g, '')), '共用區塊是純函式');
+  // 抽出前的寫法（逐字抄自 0593a2c 的 cupRenderProfitBody／renderCoupangTableBody）
+  const OLD_cmp = (prevM) => (cur,pv)=>{ const d=cur-pv, pct=pv?(d/Math.abs(pv)*100):null; return '較 '+(+prevM.slice(5,7))+'月 '+(d>=0?'▲':'▼')+(pct!=null?Math.abs(pct).toFixed(1)+'%':'')+' ('+(d>=0?'+':'')+Math.round(d).toLocaleString()+')'; };
+  const OLD_pp = (a, b) => { const dd=a-b; return '較上月 '+(dd>=0?'+':'')+dd.toFixed(1)+'pp'; };
+  const OLD_color = v => (v*100)>=25?'#10b981':((v*100)<0?'#dc2626':'#374151');
+  const nums = [0, 1, -1, 0.5, -0.5, 2.4999, 12556, -12556, 4436.7, 0.0001, 1e7, -3.3333, 100, 99.95, NaN];
+  let n = 0; const bad = [];
+  ['2026-01', '2026-10', '2026-12'].forEach(pm => nums.forEach(a => nums.forEach(b => { n++; const x = Q.cupCmpText(a, b, pm), y = OLD_cmp(pm)(a, b); if (x !== y) bad.push([pm, a, b, x, y]); })));
+  nums.forEach(a => nums.forEach(b => { n++; const x = Q.cupCmpPpText(a, b), y = OLD_pp(a, b); if (x !== y) bad.push(['pp', a, b, x, y]); }));
+  [-1, -0.0001, 0, 0.0001, 0.1, 0.2499, 0.24999999, 0.25, 0.2500001, 0.35, 1, 2.5, 0.07 * 3, 0.1 + 0.15].forEach(v => { n++; const x = Q.CUP_RATE_TONE_COLOR[Q.cupRateTone(v)], y = OLD_color(v); if (x !== y) bad.push(['tone', v, x, y]); });
+  eq(bad, [], '比上月／pp／比率顏色 ' + n + ' 組輸入跟抽出前逐字相同');
+  eq(Q.cupRateTone(null), '', 'null ⇒ 不上色');
+  ok(src.includes('const cmpTxt=(cur,pv)=>cupCmpText(cur,pv,prevM);'), '商城 cmpTxt 改呼叫 cupCmpText');
+  ok(src.includes('tc.textContent=cupCmpPpText(kpi.rate,pk.rate);'), '商城淨利率比上月改呼叫 cupCmpPpText');
+  ok(src.includes('color:${CUP_RATE_TONE_COLOR[cupRateTone(v)]};'), '商城比率顏色改呼叫 cupRateTone');
+  ok(src.includes('cupXlsxWrite(aoa, cupShopDisplay(shop), _cupSelMonth[shop]);'), '商城匯出改呼叫 cupXlsxWrite');
+  // cupXlsxWrite 跟抽出前一樣：工作表名、檔名（含不合法字元）
+  const i = src.indexOf('\nfunction cupXlsxWrite('), body = src.slice(i, src.indexOf('\n}\n', i) + 3);
+  const W = new Function('XLSX', body + '\nreturn cupXlsxWrite;');
+  const OLD_write = (XLSX, aoa, label, month) => { const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '酷澎淨利');
+    const safe=String(label).replace(/[\\/:*?"<>|]/g,''); XLSX.writeFile(wb, '酷澎_'+safe+'_'+(month||'')+'_淨利.xlsx'); };
+  const fake = log => ({ utils: { aoa_to_sheet: a => ({ a }), book_new: () => ({ s: [] }), book_append_sheet: (wb, ws, nm) => wb.s.push([nm, ws]) }, writeFile: (wb, fn) => log.push(JSON.stringify([wb, fn])) });
+  [['好麻吉', '2026-10'], ['玩樂', ''], ['買斷', '2026-11'], ['a/b\\c:d*e?f"g<h>i|j', '2026-09'], ['好麻吉', undefined]].forEach(([l, m]) => {
+    const A = [], Bl = []; W(fake(A))([[1, 'x']], l, m); OLD_write(fake(Bl), [[1, 'x']], l, m); eq(A, Bl, 'cupXlsxWrite 跟抽出前一樣：' + l + ' ' + m); });
+  ok(/\/\[\\\\\/:\*\?"<>\|\]\/g/.test(body), 'cupXlsxWrite 的檔名過濾字元跟商城原本一樣');
 }
 
 // ── 7. 本機防護計數要同步改 ──

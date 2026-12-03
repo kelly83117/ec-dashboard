@@ -450,14 +450,23 @@ ESM 有個致命陷阱必須牢記：
   - **Console**：`__cupProductsMergeShadow(shop)`（只算）、`__cupProductsMergeEnforce(shop)`（單通路真寫、不看閘門，C3 驗收才用）、`__cupProductsState()`（含 cloud 欄位）、`__cupLastMergePlan`。本機測試 `__cupProductsMock({shop, newer, newerSkus, latestExport, fromCache, shardsSeen, from})`／`__cupProductsMock(null)`：只在 localhost／127.0.0.1 定義、只改記憶體；開著時 enforce 一律拒絕。node 測試 `scripts/coupang-products.test.cjs`。
   - **回滾**：先把閘門改回 false（只算不寫）並部署。要清雲端：刪掉 `coupang_products` 的 8 份 doc（或用 v3 備份還原），再清各電腦的 `ec_coupang_products_lastpushed|*`。程式回滾＝還原 C2／C3 的 commit（firebase.js 物件與 profit.js 要一起）。⚠ 雲端 → 本機只在本機沒有待推時才蓋，回滾不會丟掉還沒推的本機上傳。
   - 待辦：管理員容量提醒（app.js `__profitCapDocs`）還沒納入 `coupang_products/*`，目前只有 shadow log 與存檔時的每片大小。
-- `app/coupang_buyout` — 酷澎買斷（供應商後台 supplier.tw.coupang.com，酷澎向我們進貨）淨利表資料，**不放 app/main**。2026-12-03 塊 1：只有解析純函式與雲端物件，**還沒有任何畫面或呼叫端**（買斷分頁仍是佔位頁 `cupShowBuyoutPlaceholder`）。
+- `app/coupang_buyout` — 酷澎買斷（供應商後台 supplier.tw.coupang.com，酷澎向我們進貨）淨利表資料，**不放 app/main**。2026-12-03 塊 1＝解析純函式與雲端物件；塊 2＝淨利表酷澎「買斷」分頁（上傳帳單、報表、SKU 對照、匯出），見下方「買斷分頁」。KPI 帶入還沒做。
   - 來源＝每月帳單「下載明細」Excel（欄位 Grouping No.＝帳單號碼／PO No.／Sku No.／Sku Name／Unit Price(With VAT)／Inbound Qty／Adjust Qty／Total Qty，全是文字；沒有日期、沒有原廠編號）。帳單計的是入庫批次，同一張 PO 可能拆在兩個月的帳單。
   - 解析：profit.js `cupBuyoutParseBill(rows)`（`CUP-BUYOUT-PURE-BEGIN/END`，node 測試 `scripts/coupang-buyout.test.cjs`）：前 10 列靠欄名找標題列、文字轉數字（去逗號／空白／NT$）、按 SKU 合併；有問題回 `ok:false` 與 `problems`（帶列號），有問題的列不算進合計。
     🔴 單價是**含稅**；未稅＝整張帳單含稅合計 ÷1.05 再四捨五入（不要逐列先除），金額用「分」整數加總。11 月帳單 119609：91 件、7 張 PO、5 個 SKU、含稅 13,184／未稅 12,556／稅 628。
   - 形狀 `{ schema:1, bills:{ 'YYYY-MM'(帳單編制日年月，上傳時手選):{ billNo, billDate, rows:[{po,sku,name,unit,inQty,adjQty,qty}], bySku:{ sku:{name,qty,taxed,units,pos} }, poCount, skuCount, qty, taxed, untaxed, tax, deduct:null, file, at, by } }, map:{ 酷澎 Sku No.:{ origin, name, by, at } } }`。
-    同帳月重傳＝`['bills',月]` 整塊覆蓋；同一個 Grouping No. 出現在不同帳月要擋（塊 2 上傳流程做）。`deduct`（應扣除）先留位置不做。
-  - 寫入只有 `window.__cloudCoupangBuyout.writePaths(pairs)`（共用 `kpiWriteTo`）：跟其他對帳物件不同，**寫完在物件裡從伺服器讀回逐 pair 比對**（`cupBuyoutSame`），一致回 `{ok:true}`、不一致 `{ok:false,why:'readback',bad}`、讀回失敗 `{ok:false,why:'readback-error'}`；被唯讀／本機防護擋下回 `undefined` → 一律 `r && r.ok`。不訂閱（不在開站 23 份裡）。
-  - SKU → 原廠編號：酷澎 SKU（5222…，15 碼）跟 Wing（商城）是兩套編號，現有資料都對不到，只能靠 `map`。已確定的放在 `CUP_BUYOUT_MAP_SEED`（6552＝A04-10、8361＝H360-01），**塊 2 第一次存檔寫進雲端 map，之後只認雲端**；SEED 不當讀取來源。成本當下查共用成本表（`momoLoadCostByOrigin`）。
+    同帳月重傳＝`['bills',月]` 整塊覆蓋；同一個 Grouping No. 出現在不同帳月要擋（塊 2 上傳流程）。`deduct`（應扣除）先留位置不做。
+  - 寫入只有 `window.__cloudCoupangBuyout.writePaths(pairs)`（共用 `kpiWriteTo`）：跟其他對帳物件不同，**寫完在物件裡從伺服器讀回逐 pair 比對**（`cupBuyoutSame`），一致回 `{ok:true}`、不一致 `{ok:false,why:'readback',bad}`、讀回失敗 `{ok:false,why:'readback-error'}`；被唯讀／本機防護擋下回 `undefined` → 一律 `r && r.ok`。不在開站 23 份裡：進買斷分頁才訂閱（`cupBuyEnsureSub`，只訂一次）。
+  - SKU → 原廠編號：酷澎 SKU（5222…，15 碼）跟 Wing（商城）是兩套編號，現有資料都對不到，只能靠 `map`。已確定的放在 `CUP_BUYOUT_MAP_SEED`（5 筆：6552＝A04-10、8361＝H360-01、8351＝H154-01、6168＝H381-06、6170＝H381-07，Inna 12/3 確認），**第一次存檔（帳單或對照）時把雲端 map 沒有的 SEED 一起寫進去，之後只認雲端**；SEED 不當讀取來源（只有雲端 map 還是空的時候，上傳預覽先顯示 SEED 的編號）。成本當下查共用成本表（`momoLoadCostByOrigin`，成本沒有歷史版本）。
+  - **買斷分頁**（塊 2，profit.js `cupBuy*`，狀態 `_cupBuy`；`setCoupangShop('買斷')` 第一行轉給 `cupBuyEnter`）：兩個子分頁「報表／上傳帳單」＋「⬇ 匯出 Excel」。
+    - **報表**：帳月下拉＝雲端有的帳月（新→舊）。六張卡：未稅營收、成本、淨利、淨利率、毛利率（買斷沒有平台費，＝淨利率）、件數／PO 張數；比上月＝上一個日曆月有帳單才比（成本卡不比）。
+      逐 SKU 表（純函式 `cupBuyoutReport`）：未稅營收＝整張未稅按含稅金額比例分攤到 SKU（`cupBuyoutAllocUntaxed`，SKU 排序後最後一個吸收尾差，合計一定等於整張未稅）；成本＝成本表單位成本 × 件數；缺對照／缺成本的 SKU 不算進成本與淨利，上方黃字列出影響的未稅營收。
+      🔴 比率顏色與「較上月」文字跟商城共用 `CUP-SHARED-PURE-BEGIN/END`（`cupCmpText`／`cupCmpPpText`／`cupRateTone`／`CUP_RATE_TONE_COLOR`），匯出共用 `cupXlsxWrite`（檔名 `酷澎_{名稱}_{月}_淨利.xlsx`、工作表「酷澎淨利」）；改這幾支商城畫面跟著變（`scripts/coupang-buyout.test.cjs` 第 9 段拿改版前的寫法逐字比對）。
+    - **上傳帳單**：選檔（`readXlsx`）→ 填帳單編制日 → 帳月（預設編制日年月，可選 −2～+1 個月，`cupBuyoutMonthOptions`）→ 預覽 → 存檔。存檔前 `getDoc('server')` 重讀再檢查（`cupBuyoutCheckSave`）：同一張帳單已在別的帳月 ⇒ 擋；同帳月已有 ⇒ 要勾「我確定要覆蓋」；檔案有問題 ⇒ 擋。
+      一次 `writePaths`：`schema`、`['bills',月]`（`cupBuyoutBillRecord`）＋雲端還沒有的 SEED 對照。結果訊息分四種：成功（已讀回確認）、讀回不一致、讀回失敗、被唯讀／本機防護擋下。
+    - **SKU 對照**：報表表格原廠編號欄的 ✎（`cupBuyMapSave`）：自動轉大寫、去前後空白、中間不能有空白、≤40 字（`cupBuyoutMapCheck`）；成本表沒有這個編號要再按一次「存」確認。寫 `['map',sku]`（第一次也帶 SEED）。
+    - 唯讀：`cupBuyConfirmSave`、`cupBuyMapSave` 第一行 `_roSyncBlocked`，也在 app.js `__RO_WRITE_RE`；其他（切分頁、選檔、填日期、匯出）是檢視。
+    - 本機測試 `__cupBuyoutMock(true|'readback-fail'|'readback-error'|'blocked'|false)`：只在 localhost／127.0.0.1 定義，換成記憶體裡的假物件（畫面上方「模擬模式」橫幅），重新整理就清掉。沒有新增雲端物件或寫入方法（本機防寫仍是 36／56）。
   - 定案（Gini 2026-12-03）：KPI 酷澎買斷 rev＝帳單含稅、稅金不寫（公式）、qty＝PO 張數、cost＝Σ 成本×件數、fee＝應扣除（沒有就 0），2026-06 以前手填值不覆蓋；2026-10 沒有明細，KPI 手填 rev 8,217（帳單 116623 含稅）。不做優化紀錄、工作日誌；酷澎總表不併入買斷。
 - **酷澎第二館＝playbox 玩樂盒子**（2026-11-23 確認；「MOUNTAINLIFE 露營館」已停、沒有營收）：
   - 淨利表／KPI／健檢的「露營館」＝playbox 玩樂盒子（**只改顯示名，資料 key 不動**）：顯示「玩樂」「商城-玩樂」（`CUP_SHOP_DISPLAY`、`KPI_SHOP_LABELS`、分頁按鈕、酷澎總表文字、health.js label）；

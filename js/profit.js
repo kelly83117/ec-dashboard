@@ -28818,15 +28818,16 @@ function setMomoShop(shop,btn){
 
 /* ═══ CUP-BUYOUT-PURE-BEGIN：酷澎買斷帳單明細解析（2026-12-03 塊 1）純函式；node 測試 scripts/coupang-buyout.test.cjs 用標記抽取，不碰 DOM／Store／localStorage／雲端 ═══
    來源＝供應商後台每月帳單「下載明細」Excel（一張帳單一份），欄位全是文字型態。明細沒有日期、沒有原廠編號：帳月由上傳時手選（帳單編制日）、
-   原廠編號靠 app/coupang_buyout 的 map 對照（塊 2 起）。本塊沒有呼叫端。
+   原廠編號靠 app/coupang_buyout 的 map 對照。呼叫端是下方的買斷分頁（cupBuy*）。
    cupBuyoutParseBill(rows)：rows＝二維陣列（SheetJS sheet_to_json(ws,{header:1,raw:false,defval:''})）。不丟例外；有任何 problem ⇒ ok:false，
      有問題的那一列不算進合計（rows／bySku／qty／taxed 只含沒問題的列），其他照樣回傳給預覽用。
    🔴 未稅＝整張帳單含稅合計 ÷1.05 後再四捨五入（不要逐列先除）；金額用「分」整數加總，避免浮點誤差。 */
 const CUP_BUYOUT_HEADERS={ billNo:'Grouping No.', po:'PO No.', sku:'Sku No.', name:'Sku Name', unit:'Unit Price(With VAT)', inQty:'Inbound Qty', adjQty:'Adjust Qty', qty:'Total Qty' };
 const CUP_BUYOUT_VAT=1.05;
 const CUP_BUYOUT_HEADER_SCAN=10;   // 標題列只在前 10 列找
-// 已確定的 SKU → 原廠編號（Gini 2026-12-03 定案）。塊 2 第一次存檔時寫進雲端 map，之後只認雲端；這裡不當讀取來源。
-const CUP_BUYOUT_MAP_SEED={ '522244896536552':'A04-10', '522244896538361':'H360-01' };
+// 已確定的 SKU → 原廠編號（Inna 2026-12-03 確認）。第一次存帳單時（雲端 map 一個 key 都沒有）寫進雲端 map，之後只認雲端；這裡不當讀取來源。
+const CUP_BUYOUT_MAP_SEED={ '522244896536552':'A04-10', '522244896538361':'H360-01', '522244896538351':'H154-01', '522244896536168':'H381-06', '522244896536170':'H381-07' };
+const CUP_BUYOUT_SEED_BY='SEED（Inna 12/3 確認）';
 function cupBuyoutHdrNorm(v){ return String(v==null?'':v).replace(/\s+/g,' ').trim().toLowerCase(); }
 function cupBuyoutId(v){ return String(v==null?'':v).replace(/\s+/g,''); }
 // 文字轉數字：去千分位逗號（半形／全形）、所有空白（含全形、NBSP、tab）、開頭 NT$／$。回 null＝空白、NaN＝不是數字。
@@ -28900,26 +28901,435 @@ function cupBuyoutParseBill(rows){
   out.ok=!problems.length;
   return out;
 }
+// ── 塊 2（2026-12-03）：報表、存檔檢查、對照 ──
+const _cupBuyHas=(o,k)=>!!o && typeof o==='object' && Object.prototype.hasOwnProperty.call(o,k);
+// 未稅分攤：帳單未稅（整數）依各 SKU 含稅金額比例分；SKU 照代碼排序，最後一個吸收尾差 ⇒ 加總一定＝帳單未稅。含稅合計 0 ⇒ 前面全 0、全部給最後一個。
+function cupBuyoutAllocUntaxed(bySku, untaxed){
+  const skus=Object.keys(bySku||{}).sort(), U=Number(untaxed)||0, out={};
+  const c=skus.map(k=>Math.round((Number(bySku[k]&&bySku[k].taxed)||0)*100));
+  const tot=c.reduce((t,x)=>t+x,0);
+  let acc=0;
+  skus.forEach((k,i)=>{ if(i===skus.length-1){ out[k]=U-acc; return; } const v=tot>0?Math.round(U*c[i]/tot):0; out[k]=v; acc+=v; });
+  return out;
+}
+// 逐 SKU 報表。bill＝雲端 bills[帳月]；map＝雲端 map（{ sku:{origin,…} }）；costMap＝共用成本表（原廠編號 → 單位成本）。
+//   status：noMap（沒有對照）／noCost（有對照、成本表沒有）／ok。成本＝Math.round(單位成本 × 件數)（同商城 cupEnrichRows 逐列取整）；
+//   淨利＝未稅營收 − 成本（買斷沒有平台費，營收已是未稅，不再扣營業稅）；淨利率＝淨利 ÷ 未稅營收。缺的列不算進成本合計。
+function cupBuyoutReport(bill, map, costMap){
+  const B=bill||{}, bySku=B.bySku||{}, alloc=cupBuyoutAllocUntaxed(bySku, B.untaxed);
+  const rows=Object.keys(bySku).sort().map(sku=>{
+    const s=bySku[sku]||{}, m=_cupBuyHas(map,sku)?map[sku]:null, origin=(m&&m.origin)?String(m.origin):'';
+    const raw=(origin&&_cupBuyHas(costMap,origin))?costMap[origin]:null;
+    const has=raw!=null && raw!=='' && !isNaN(+raw);
+    const qty=Number(s.qty)||0, untaxed=alloc[sku];
+    const status=!origin?'noMap':(has?'ok':'noCost');
+    const cost=status==='ok'?Math.round((+raw)*qty):null;
+    const net=status==='ok'?untaxed-cost:null;
+    return { sku, name:String(s.name||''), qty, units:Array.isArray(s.units)?s.units.slice():[], taxed:Number(s.taxed)||0, untaxed, origin,
+      unitCost:has?+raw:null, cost, net, rate:(net!=null&&untaxed>0)?net/untaxed:null, poCount:Array.isArray(s.pos)?s.pos.length:0, status };
+  }).sort((a,b)=>(b.untaxed-a.untaxed)||(a.sku<b.sku?-1:(a.sku>b.sku?1:0)));
+  const ok=rows.filter(r=>r.status==='ok'), U=Number(B.untaxed)||0;
+  const cost=ok.reduce((t,r)=>t+r.cost,0), net=U-cost;
+  const totals={ untaxed:U, taxed:Number(B.taxed)||0, cost, net, rate:U>0?net/U:null, qty:Number(B.qty)||0, poCount:Number(B.poCount)||0, skuCount:rows.length,
+    noMap:rows.filter(r=>r.status==='noMap').length, noCost:rows.filter(r=>r.status==='noCost').length,
+    missUntaxed:rows.filter(r=>r.status!=='ok').reduce((t,r)=>t+r.untaxed,0) };
+  return { rows, totals };
+}
+// 存檔前檢查（預覽時、按存檔讀完伺服器現值後各跑一次）：同一個帳單號已在別的帳月 ⇒ 擋；同帳月已有資料 ⇒ overwrite（要勾「我確定要覆蓋」）。
+function cupBuyoutCheckSave(doc, month, parsed){
+  const block=[], bills=(doc&&doc.bills&&typeof doc.bills==='object')?doc.bills:{};
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month||''))) block.push('帳月格式不對（要 YYYY-MM）');
+  if(!parsed||!parsed.ok) block.push('檔案有問題，不能存');
+  const billNo=parsed&&parsed.billNo!=null?String(parsed.billNo):'';
+  if(billNo) Object.keys(bills).sort().forEach(m=>{ const b=bills[m];
+    if(m!==month && b && String(b.billNo)===billNo) block.push('帳單 '+billNo+' 已經存在 '+m+'，不能再存到 '+month+'（同一張帳單只能放一個帳月）'); });
+  const ex=_cupBuyHas(bills,month)?bills[month]:null;
+  const overwrite=ex?{ billNo:String(ex.billNo==null?'':ex.billNo), by:String(ex.by||''), at:Number(ex.at)||null, file:String(ex.file||''), same:String(ex.billNo)===billNo }:null;
+  return { block, overwrite };
+}
+// 雲端 map 一個 key 都沒有 ⇒ SEED 的寫入 pairs（skip＝這次另外要寫的 SKU，不重複寫）；map 有任何 key ⇒ []。
+function cupBuyoutSeedPairs(map, at, skip){
+  if(map && typeof map==='object' && Object.keys(map).length) return [];
+  return Object.keys(CUP_BUYOUT_MAP_SEED).sort().filter(k=>k!==skip).map(k=>[['map',k],{ origin:CUP_BUYOUT_MAP_SEED[k], name:'', by:CUP_BUYOUT_SEED_BY, at }]);
+}
+// 對照輸入：去頭尾空白、轉大寫；空白、中間有空白、超過 40 字 ⇒ 擋。
+function cupBuyoutMapCheck(v){
+  const s=String(v==null?'':v).trim().toUpperCase();
+  if(!s) return { ok:false, origin:'', msg:'原廠編號不能空白' };
+  if(/\s/.test(s)) return { ok:false, origin:s, msg:'原廠編號中間不能有空白' };
+  if(s.length>40) return { ok:false, origin:s, msg:'原廠編號太長' };
+  return { ok:true, origin:s, msg:'' };
+}
+function cupBuyoutValidDate(s){
+  const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})$/); if(!m) return false;
+  const d=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  return d.getUTCFullYear()===+m[1] && d.getUTCMonth()===+m[2]-1 && d.getUTCDate()===+m[3];
+}
+// 帳月下拉：編制日年月 −2 ～ +1 個月（由舊到新）；編制日不合法 ⇒ []
+function cupBuyoutMonthOptions(billDate){
+  if(!cupBuyoutValidDate(billDate)) return [];
+  const t0=(+billDate.slice(0,4))*12+(+billDate.slice(5,7)-1);
+  return [-2,-1,0,1].map(d=>{ const t=t0+d; return Math.floor(t/12)+'-'+String(t%12+1).padStart(2,'0'); });
+}
+// 存進雲端的那一份（不存試算表列號、逐列帳單號；不放 undefined）
+function cupBuyoutBillRecord(parsed, meta){
+  const P=parsed||{}, M=meta||{}, bySku={};
+  Object.keys(P.bySku||{}).sort().forEach(k=>{ const s=P.bySku[k];
+    bySku[k]={ name:String(s.name||''), qty:s.qty, taxed:s.taxed, units:(s.units||[]).slice(), pos:(s.pos||[]).slice() }; });
+  return { billNo:String(P.billNo==null?'':P.billNo), billDate:String(M.billDate||''),
+    rows:(P.rows||[]).map(r=>({ po:r.po, sku:r.sku, name:r.name, unit:r.unit, inQty:r.inQty, adjQty:r.adjQty, qty:r.qty })),
+    bySku, poCount:P.poCount, skuCount:P.skuCount, qty:P.qty, taxed:P.taxed, untaxed:P.untaxed, tax:P.tax, deduct:null,
+    file:String(M.file||''), at:M.at, by:String(M.by||'') };
+}
 /* ═══ CUP-BUYOUT-PURE-END ═══ */
 
-// 酷澎「買斷」準備中說明頁（2026-11-19）。🔴 只是空殼：買斷【不是】酷澎通路清單的一員（不在 CUP_OVERLAP_SHOPS 等任何清單），
-//   這裡不開訂閱、不讀寫任何資料 key、不進同步／KPI 帶入／健檢／工作日誌／總表合計。唯一寫的是 ec_profitView（停留位置，跟其他分頁同一支 _saveProfitView）。
-//   之後真的做買斷淨利表時，把 setCoupangShop 開頭的攔截與這支函式整個拿掉即可，不必沿用這裡的任何東西。
+// ═══════════ 酷澎「買斷」分頁（2026-12-03 塊 2：上傳帳單＋報表＋SKU 對照）═══════════
+// 🔴 買斷【不是】酷澎通路清單的一員（不在 CUP_OVERLAP_SHOPS 等任何清單）：不開商城的訂閱、不進酷澎「☁ 同步雲端」、KPI 帶入、健檢、工作日誌、總表合計。
+//   資料只在 app/coupang_buyout（window.__cloudCoupangBuyout）：進分頁才訂閱（只訂一次），快照只放記憶體 _cupBuy.doc，不經 localStorage／Store／待同步。
+//   寫入只有兩支，第一個敘述都是 _roSyncBlocked：cupBuyConfirmSave（存帳單 ['bills',帳月]）、cupBuyMapSave（存一筆 SKU 對照 ['map',sku]）。
+//   兩支都先 getDoc('server') 讀伺服器現值（讀不到就停、不當成空的），寫完靠物件自己的讀回比對：r && r.ok 才算成功。
+//   SEED（CUP_BUYOUT_MAP_SEED）只在伺服器 map 一個 key 都沒有時跟著第一次寫入一起寫。
+//   數字：未稅營收依含稅比例分攤（cupBuyoutAllocUntaxed）、成本當下查共用成本表（不凍結）、淨利＝未稅營收 − 成本。純函式在 CUP-BUYOUT-PURE。
+//   樣式在 css/profit.css 的 cup-buy-*（＋現成 mm-*），不寫 inline style。
 const CUP_BUYOUT_TAB='買斷';
-function cupShowBuyoutPlaceholder(btn){
+const _cupBuy={ doc:null, docErr:'', subbed:false, unsub:null, sub:'report', month:'',
+  costTimedOut:false, up:null, saving:false, result:null, mapEdit:{}, mapMsg:{}, mapBusy:{}, mapConfirm:{} };
+let _cupBuyMock=null;   // 本機測試：null＝真的雲端物件；否則 { mode, real }（見檔尾 __cupBuyoutMock）
+const _cupBuyEsc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const _cupBuyNum=n=>Math.round(Number(n)||0).toLocaleString();
+const _cupBuyPct=v=>v==null?'—':(v*100).toFixed(1)+'%';
+const _cupBuyAt=ms=>{ if(!ms) return ''; const d=new Date(Number(ms)+8*3600*1000); return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0'); };   // 台灣時間
+function _cupBuyEl(){ return document.getElementById('coupang-content-'+CUP_BUYOUT_TAB); }
+function _cupBuyActive(){ const el=_cupBuyEl(); return !!(el&&el.classList.contains('active')&&el.offsetParent); }
+function cupBuyEnter(btn){
   _saveProfitView('coupang', CUP_BUYOUT_TAB);
   document.querySelectorAll('.stab').forEach(b=>b.classList.remove('active'));
   const b=btn||document.querySelector("button.stab[onclick*=\"setCoupangShop('"+CUP_BUYOUT_TAB+"'\"]");
   if(b) b.classList.add('active');
   document.querySelectorAll('.shop-content').forEach(x=>x.classList.remove('active'));
-  const el=document.getElementById('coupang-content-'+CUP_BUYOUT_TAB);
-  if(el){ el.classList.add('active');
-    el.innerHTML='<div class="cup-buyout-box"><div class="cup-buyout-title">酷澎買斷｜淨利表準備中</div>'
-      +'<div class="cup-buyout-text">買斷（供應商後台）的淨利表要用每月帳單明細來算，目前還在等 11 月帳單明細（預計 12/7 前取得），拿到後才會開放上傳與報表。在那之前，買斷的數字請看 KPI 月結表。</div></div>'; }
+  const el=_cupBuyEl(); if(el) el.classList.add('active');
   const kpiBlock=document.getElementById('header-kpi-row'); if(kpiBlock) kpiBlock.style.display='none';
+  cupBuyEnsureSub();
+  // 成本表同商城：接上雲端才算數（沒接上前報表顯示「成本表載入中」，不把缺成本當結果）；20 秒沒接上 ⇒ 暫用本機成本表
+  try{ momoCostEnsureCloud().then(ok=>{ if(!ok){ _cupBuy.costTimedOut=true; console.warn('[酷澎買斷] 成本表 20 秒內沒有接上雲端，暫用本機成本表'); } cupBuyRedrawIfActive(); }); }catch(e){}
+  cupBuyRender();
+}
+function cupBuyEnsureSub(){
+  if(_cupBuy.subbed) return;
+  const C=window.__cloudCoupangBuyout;
+  if(!C||typeof C.subscribe!=='function'){ _cupBuy.docErr='雲端還沒準備好，請重新整理再試'; return; }
+  _cupBuy.subbed=true;
+  try{
+    _cupBuy.unsub=C.subscribe(data=>{ _cupBuy.doc=data||{}; _cupBuy.docErr=''; cupBuyOnDoc(); },
+      err=>{ _cupBuy.docErr='讀取買斷資料失敗：'+((err&&err.message)||err); console.warn('[酷澎買斷] 訂閱失敗',err); cupBuyOnDoc(); });
+  }catch(e){ _cupBuy.subbed=false; _cupBuy.docErr='讀取買斷資料失敗：'+((e&&e.message)||e); }
+}
+// 快照到了：報表分頁整個重畫（正在輸入對照時延後）；上傳分頁只重畫預覽（檔案選擇不能重畫，會被清掉）
+function cupBuyOnDoc(){
+  if(!_cupBuyActive()) return;
+  if(_cupBuy.sub==='upload'){ cupBuyRenderPreview(); return; }
+  cupBuyRedrawIfActive();
+}
+let _cupBuyRedrawT=null;
+function cupBuyRedrawIfActive(){
+  clearTimeout(_cupBuyRedrawT);
+  _cupBuyRedrawT=setTimeout(()=>{ try{
+    if(!_cupBuyActive()) return;
+    if(_cupBuy.sub==='upload'){ cupBuyRenderPreview(); return; }
+    const el=_cupBuyEl(), ae=document.activeElement;
+    if(ae&&el.contains(ae)&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)){ cupBuyRedrawIfActive(); return; }   // 正在輸入：晚一點再畫
+    cupBuyRender();
+  }catch(e){ console.warn('[酷澎買斷] 重畫失敗',e); } }, 300);
+}
+window.addEventListener('momoCostByOriginReady', cupBuyRedrawIfActive);
+function cupBuyBills(){ const d=_cupBuy.doc; return (d&&d.bills&&typeof d.bills==='object')?d.bills:{}; }
+function cupBuyMonths(){ return Object.keys(cupBuyBills()).filter(m=>/^\d{4}-\d{2}$/.test(m)).sort(); }
+function cupBuyRender(){
+  const el=_cupBuyEl(); if(!el) return;
+  const pills=[['報表','report'],['上傳帳單','upload']].map(([l,id])=>`<button class="cup-buy-pill${_cupBuy.sub===id?' on':''}" onclick="cupBuySetSub('${id}')">${l}</button>`).join('');
+  const mock=_cupBuyMock?`<div class="mm-banner cup-buy-mock">模擬模式（${_cupBuyEsc(_cupBuyMock.mode)}）：買斷資料只在這個分頁的記憶體，不讀寫雲端，重新整理就消失。Console 打 __cupBuyoutMock(false) 關掉。</div>`:'';
+  el.innerHTML=mock+`<div class="cup-buy-bar">${pills}<button class="cup-buy-tbtn" onclick="cupBuyExportExcel()">⬇ 匯出 Excel</button></div><div id="cup-buy-body"></div>`;
+  const body=document.getElementById('cup-buy-body');
+  if(_cupBuy.sub==='upload'){ body.innerHTML=cupBuyUploadHTML(); cupBuyRenderPreview(); }
+  else body.innerHTML=((_cupBuy.result&&_cupBuy.result.kind==='ok')?'<div class="cup-buy-result cup-buy-result-ok">'+_cupBuyEsc(_cupBuy.result.text)+'</div>':'')+cupBuyReportHTML();   // 剛存完：報表上方留一行綠字（切分頁或帳月才清）
+}
+function cupBuySetSub(id){ _cupBuy.sub=id==='upload'?'upload':'report'; _cupBuy.result=null; cupBuyRender(); }
+function cupBuySelectMonth(m){ _cupBuy.month=m; _cupBuy.result=null; _cupBuy.mapEdit={}; _cupBuy.mapMsg={}; _cupBuy.mapConfirm={}; cupBuyRender(); }
+// 某帳月的報表（成本、對照都是當下的）；沒有這個帳月 ⇒ null
+function cupBuyReportOf(month){
+  const b=cupBuyBills()[month]; if(!b) return null;
+  return cupBuyoutReport(b, (_cupBuy.doc&&_cupBuy.doc.map)||{}, momoLoadCostByOrigin()||{});
+}
+function cupBuyWaiting(){
+  if(_cupBuy.docErr) return { err:_cupBuy.docErr };
+  if(_cupBuy.doc==null) return { wait:'買斷資料載入中…' };
+  if(!_cupBuy.costTimedOut && !momoCostMatchesCloud()) return { wait:'成本表載入中…' };
+  return null;
+}
+// ── 報表 ──
+function cupBuyReportHTML(){
+  const w=cupBuyWaiting();
+  if(w) return `<div class="cup-buy-empty${w.err?' cup-buy-err':''}">${_cupBuyEsc(w.err||w.wait)}</div>`;
+  const months=cupBuyMonths();
+  if(!months.length) return `<div class="cup-buy-empty">還沒有帳單。到「上傳帳單」上傳供應商後台的帳單明細。</div>`;
+  if(months.indexOf(_cupBuy.month)<0) _cupBuy.month=months[months.length-1];
+  const month=_cupBuy.month, bill=cupBuyBills()[month], R=cupBuyReportOf(month), T=R.totals;
+  const prevM=cupPrevMonth(month), PR=prevM?cupBuyReportOf(prevM):null, PT=PR&&PR.totals;
+  const opts=[...months].reverse().map(m=>`<option value="${m}"${m===month?' selected':''}>${m.slice(0,4)}/${+m.slice(5,7)}</option>`).join('');
+  const meta=`帳單 ${_cupBuyEsc(bill.billNo)}${bill.billDate?' · 編制日 '+_cupBuyEsc(bill.billDate):''}${bill.by||bill.at?' · 上傳 '+_cupBuyEsc(bill.by||'')+' '+_cupBuyAt(bill.at):''}`;
+  // 比上月：文字共用商城的 cupCmpText／cupCmpPpText，顏色用 class
+  const cmp=(cur,pv)=>PT?`<div class="mm-kpi-d ${cur>=pv?'cup-buy-cmp-up':'cup-buy-cmp-down'}">${_cupBuyEsc(cupCmpText(cur,pv,prevM))}</div>`:`<div class="mm-kpi-d cup-buy-cmp-none">（無上月帳單可比）</div>`;
+  const cmpPp=(cur,pv)=>PT?((cur!=null&&pv!=null)?`<div class="mm-kpi-d ${cur>=pv?'cup-buy-cmp-up':'cup-buy-cmp-down'}">${_cupBuyEsc(cupCmpPpText(cur*100,pv*100))}</div>`:'<div class="mm-kpi-d"></div>'):`<div class="mm-kpi-d cup-buy-cmp-none">（無上月帳單可比）</div>`;
+  const rateTip='淨利率＝淨利 ÷ 未稅營收。';
+  const grossTip='買斷沒有平台費，營收也已經是未稅（不另扣營業稅），所以毛利率＝淨利率。';
+  const kpis=`<div class="mm-kpis cup-buy-kpis">
+    <div class="mm-kpi"><div class="mm-kpi-l">未稅營收</div><div class="mm-kpi-v">${momoMoney(T.untaxed)}</div>${cmp(T.untaxed,PT&&PT.untaxed)}</div>
+    <div class="mm-kpi"><div class="mm-kpi-l">成本</div><div class="mm-kpi-v">${momoMoney(T.cost)}</div><div class="mm-kpi-d"></div></div>
+    <div class="mm-kpi"><div class="mm-kpi-l">淨利</div><div class="mm-kpi-v${T.net<0?' mm-neg':''}">${momoMoney(T.net)}</div>${cmp(T.net,PT&&PT.net)}</div>
+    <div class="mm-kpi"><div class="mm-kpi-l">淨利率 <span class="mm-info" title="${_cupBuyEsc(rateTip)}">?</span></div><div class="mm-kpi-v cup-buy-rate-v">${_cupBuyPct(T.rate)}</div>${cmpPp(T.rate,PT&&PT.rate)}</div>
+    <div class="mm-kpi"><div class="mm-kpi-l">毛利率 <span class="mm-info" title="${_cupBuyEsc(grossTip)}">?</span></div><div class="mm-kpi-v cup-buy-rate-v">${_cupBuyPct(T.rate)}</div>${cmpPp(T.rate,PT&&PT.rate)}</div>
+    <div class="mm-kpi"><div class="mm-kpi-l">件數</div><div class="mm-kpi-v">${_cupBuyNum(T.qty)}<span class="cup-buy-kpi-sub">／PO ${_cupBuyNum(T.poCount)} 張</span></div>${cmp(T.qty,PT&&PT.qty)}</div>
+  </div>`;
+  const missN=T.noMap+T.noCost;
+  const banner=missN?`<div class="mm-banner mm-banner-warn">⚠ 有 ${missN} 個 SKU 缺對照／缺成本（${T.noMap?'缺對照 '+T.noMap+' 個':''}${T.noMap&&T.noCost?'、':''}${T.noCost?'缺成本 '+T.noCost+' 個':''}），這些 SKU 的成本沒算進去，淨利偏高（影響未稅營收 ${momoMoney(T.missUntaxed)}）。缺對照請在表格「原廠編號」欄補；缺成本請到成本表補。</div>`:'';
+  const note=`<div class="cup-buy-note">口徑：營收＝帳單含稅合計 ÷ 1.05（整張合計後再除，本月含稅 ${momoMoney(T.taxed)}），逐 SKU 依含稅金額比例分攤；成本＝共用成本表（原廠編號）× 件數，當下查表；淨利＝未稅營收 − 成本。買斷沒有平台費；應扣除還沒做。</div>`;
+  return `<div class="cup-buy-head"><span class="mm-field"><span class="mm-lbl">帳月</span><select class="mm-sel" onchange="cupBuySelectMonth(this.value)">${opts}</select></span><span class="cup-buy-meta">${meta}</span></div>`
+    +kpis+banner+note+cupBuyTableHTML(R);
+}
+function cupBuyToneCls(v){ const t=cupRateTone(v); return t?' cup-buy-tone-'+t:''; }
+function cupBuyOriginCell(r){
+  const sku=r.sku, k=_cupBuyEsc(sku), editing=!r.origin||!!_cupBuy.mapEdit[sku];
+  const msg=_cupBuy.mapMsg[sku]?`<div class="cup-buy-mapmsg cup-buy-mapmsg-${_cupBuy.mapMsg[sku].kind}">${_cupBuyEsc(_cupBuy.mapMsg[sku].text)}</div>`:'';
+  const tag=r.status==='noMap'?'<span class="cup-buy-tag cup-buy-tag-miss">缺對照</span>':(r.status==='noCost'?'<span class="cup-buy-tag cup-buy-tag-nocost" title="成本表沒有這個原廠編號">缺成本</span>':'');
+  if(!editing) return `<span class="cup-buy-origin">${_cupBuyEsc(r.origin)}</span>${tag}<button class="cup-buy-edit" title="改對照" onclick="cupBuyMapEdit('${k}')">✎</button>${msg}`;
+  const busy=!!_cupBuy.mapBusy[sku], val=_cupBuy.mapEdit[sku]!=null&&_cupBuy.mapEdit[sku]!==true?_cupBuy.mapEdit[sku]:(r.origin||'');
+  return `<span class="cup-buy-mapwrap"><input type="text" class="cup-buy-mapinp" id="cup-buy-map-${k}" value="${_cupBuyEsc(val)}" placeholder="原廠編號" ${busy?'disabled':''} onkeydown="if(event.key==='Enter')cupBuyMapSave('${k}')"><button class="cup-buy-mapbtn" ${busy?'disabled':''} onclick="cupBuyMapSave('${k}')">${busy?'存檔中…':'存'}</button>${r.origin?`<button class="cup-buy-mapcancel" ${busy?'disabled':''} onclick="cupBuyMapCancel('${k}')">取消</button>`:''}</span>${tag}${msg}`;
+}
+function cupBuyTableHTML(R){
+  const T=R.totals;
+  const body=R.rows.map(r=>{
+    const units=r.units.length?r.units.map(u=>momoMoney(u)).join('、'):'—';
+    const miss=r.status==='noMap'?'<td class="cup-buy-miss" title="這個 SKU 還沒有原廠編號對照，成本沒算進去">缺對照</td>':(r.status==='noCost'?'<td class="cup-buy-nocost" title="成本表沒有這個原廠編號，成本沒算進去">缺成本</td>':'');
+    return `<tr><td class="tl cup-buy-sku">${_cupBuyEsc(r.sku)}</td><td class="tl"><span class="mm-name-clip" title="${_cupBuyEsc(r.name)}">${_cupBuyEsc(r.name)||'—'}</span></td>`
+      +`<td>${_cupBuyNum(r.qty)}</td><td>${units}</td><td>${momoMoney(r.untaxed)}</td><td class="tl cup-buy-origincell">${cupBuyOriginCell(r)}</td>`
+      +(r.status==='ok'?`<td>${momoMoney(r.unitCost)}</td><td>${momoMoney(r.cost)}</td><td>${momoMoney(r.net)}</td><td class="cup-buy-rate${cupBuyToneCls(r.rate)}">${_cupBuyPct(r.rate)}</td>`
+        :`<td class="cup-buy-dash">—</td>${miss}<td class="cup-buy-dash">—</td><td class="cup-buy-dash">—</td>`)
+      +`<td>${_cupBuyNum(r.poCount)}</td></tr>`;
+  }).join('');
+  const missN=T.noMap+T.noCost;
+  const foot=`<tr class="cup-buy-total"><td class="tl">合計</td><td class="tl">${T.skuCount} 個 SKU</td><td>${_cupBuyNum(T.qty)}</td><td></td><td>${momoMoney(T.untaxed)}</td><td></td><td></td>`
+    +`<td${missN?` title="不含 ${missN} 個缺對照／缺成本的 SKU"`:''}>${momoMoney(T.cost)}${missN?'<span class="cup-buy-foot-flag">＊</span>':''}</td><td>${momoMoney(T.net)}</td><td class="cup-buy-rate${cupBuyToneCls(T.rate)}">${_cupBuyPct(T.rate)}</td><td>${_cupBuyNum(T.poCount)}</td></tr>`;
+  const head=['酷澎 SKU','品名','件數','含稅單價','未稅營收','原廠編號','單位成本','成本','淨利','淨利率','PO 張數'];
+  return `<div class="tscroll"><table class="mm-ptbl cup-buy-tbl"><thead><tr>${head.map((h,i)=>`<th class="mm-th${i<2||i===5?' tl':''}">${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>`
+    +(missN?`<div class="cup-buy-footnote">＊合計成本不含缺對照／缺成本的 SKU；PO 張數合計是整張帳單不重複的 PO。</div>`:`<div class="cup-buy-footnote">PO 張數合計是整張帳單不重複的 PO。</div>`);
+}
+// ── 對照編輯（✎ → 輸入框 → 存）──
+function cupBuyMapEdit(sku){ _cupBuy.mapEdit[sku]=true; delete _cupBuy.mapMsg[sku]; delete _cupBuy.mapConfirm[sku]; cupBuyRender(); const i=document.getElementById('cup-buy-map-'+sku); if(i){ i.focus(); i.select(); } }
+function cupBuyMapCancel(sku){ delete _cupBuy.mapEdit[sku]; delete _cupBuy.mapMsg[sku]; delete _cupBuy.mapConfirm[sku]; cupBuyRender(); }
+async function cupBuyMapSave(sku){
+  if(_roSyncBlocked('cupBuyMapSave')) return;
+  if(_cupBuy.mapBusy[sku]) return;
+  const inp=document.getElementById('cup-buy-map-'+sku), raw=inp?inp.value:'';
+  _cupBuy.mapEdit[sku]=raw;   // 重畫後留住輸入
+  const chk=cupBuyoutMapCheck(raw);
+  const say=(kind,text)=>{ _cupBuy.mapMsg[sku]={kind,text}; cupBuyRender(); };
+  if(!chk.ok){ say('err', chk.msg); return; }
+  const origin=chk.origin, costMap=momoLoadCostByOrigin()||{};
+  if(!_cupBuyHas(costMap,origin) && _cupBuy.mapConfirm[sku]!==origin){
+    _cupBuy.mapConfirm[sku]=origin;
+    say('warn','成本表沒有 '+origin+'。確定要先存對照、之後再補成本，請再按一次「存」。'); return;
+  }
+  const C=window.__cloudCoupangBuyout;
+  if(!C){ say('err','雲端還沒準備好，沒有存'); return; }
+  _cupBuy.mapBusy[sku]=true; delete _cupBuy.mapMsg[sku]; cupBuyRender();
+  try{
+    let cur;
+    try{ const snap=await C.getDoc('server'); cur=(snap&&snap.exists())?(snap.data()||{}):{}; }
+    catch(e){ _cupBuy.mapBusy[sku]=false; say('err','讀不到雲端現值，沒有存：'+((e&&e.message)||e)); return; }
+    const at=Date.now(), by=momoCurrentUserName()||'';
+    const bill=cupBuyBills()[_cupBuy.month], nm=(bill&&bill.bySku&&bill.bySku[sku]&&bill.bySku[sku].name)||'';
+    const pairs=cupBuyoutSeedPairs(cur.map, at, sku).concat([[['map',sku],{ origin, name:String(nm), by, at }]]);
+    let r;
+    try{ r=await C.writePaths(pairs); }catch(e){ _cupBuy.mapBusy[sku]=false; say('err','寫入失敗：'+((e&&e.message)||e)); return; }
+    _cupBuy.mapBusy[sku]=false;
+    if(!r){ say('err','被唯讀或本機防護擋下，沒有寫入'); return; }
+    if(!r.ok){ say('err', r.why==='readback'?('寫入後讀回不一致（'+(r.bad||[]).join('、')+'），請重新整理確認'):(r.why==='readback-error'?'寫入後讀回失敗，請重新整理確認有沒有存到':'寫入沒有成功')); return; }
+    delete _cupBuy.mapEdit[sku]; delete _cupBuy.mapConfirm[sku];
+    _cupBuy.mapMsg[sku]={kind:'ok',text:'已存 '+origin+'（已讀回確認）'};
+    cupBuyRender();
+  }finally{ _cupBuy.mapBusy[sku]=false; }
+}
+// ── 上傳帳單 ──
+function cupBuyUploadHTML(){
+  const U=_cupBuy.up||{};
+  const mOpts=cupBuyoutMonthOptions(U.billDate||'');
+  const sel=mOpts.length?mOpts.map(m=>`<option value="${m}"${m===U.month?' selected':''}>${m}</option>`).join(''):'<option value="">先填帳單編制日</option>';
+  return `<div class="cup-buy-up">
+    <div class="mm-note cup-buy-upnote">供應商後台每月帳單「下載明細」的 Excel，<b>一張帳單一份</b>。帳月＝帳單編制日的年月（預設，可改前後幾個月）。同一個帳月重傳會整份覆蓋；同一張帳單不能存到兩個帳月。</div>
+    <div class="mm-uprow"><div class="mm-uplbl">帳單明細<span class="req">*必要</span><div class="mm-hint">Grouping No.／PO No.／Sku No.…</div></div>
+      <div class="mm-upctl"><input type="file" id="cup-buy-file" accept=".xlsx,.xls" onchange="cupBuyOnFile(event)"><span class="cup-buy-fname">${U.fileName?'<span class="mm-ok">✓ '+_cupBuyEsc(U.fileName)+'</span>':'<span class="mm-muted">未選</span>'}</span></div></div>
+    <div class="mm-uprow"><div class="mm-uplbl">帳單編制日<span class="req">*必要</span><div class="mm-hint">帳單上的日期</div></div>
+      <div class="mm-upctl"><input type="date" class="cup-buy-date" id="cup-buy-date" value="${_cupBuyEsc(U.billDate||'')}" onchange="cupBuyOnDate(this.value)"></div></div>
+    <div class="mm-uprow"><div class="mm-uplbl">帳月<span class="req">*必要</span><div class="mm-hint">預設＝編制日的年月</div></div>
+      <div class="mm-upctl"><select class="mm-sel" id="cup-buy-month" onchange="cupBuyOnMonth(this.value)" ${mOpts.length?'':'disabled'}>${sel}</select></div></div>
+    <div id="cup-buy-preview"></div>
+  </div>`;
+}
+function cupBuyOnFile(ev){
+  const f=ev&&ev.target&&ev.target.files&&ev.target.files[0];
+  const prev=_cupBuy.up||{};
+  _cupBuy.result=null;
+  if(!f){ _cupBuy.up=Object.assign({}, prev, { fileName:'', parsed:null, err:'' }); cupBuyRenderPreview(); return; }
+  _cupBuy.up=Object.assign({}, prev, { fileName:f.name, parsed:null, err:'', reading:true, overwriteOk:false });
+  cupBuyRenderPreview();
+  readXlsx(f).then(rows=>{
+    if(!_cupBuy.up||_cupBuy.up.fileName!==f.name) return;
+    _cupBuy.up.parsed=cupBuyoutParseBill(rows); _cupBuy.up.reading=false;
+    const fn=document.querySelector('.cup-buy-fname'); if(fn) fn.innerHTML='<span class="mm-ok">✓ '+_cupBuyEsc(f.name)+'</span>';
+    cupBuyRenderPreview();
+  }).catch(e=>{ if(!_cupBuy.up) return; _cupBuy.up.reading=false; _cupBuy.up.err='讀不了這個檔：'+((e&&e.message)||e); cupBuyRenderPreview(); });
+}
+function cupBuyOnDate(v){
+  const U=_cupBuy.up=_cupBuy.up||{};
+  U.billDate=String(v||''); U.month=cupBuyoutValidDate(U.billDate)?U.billDate.slice(0,7):''; U.overwriteOk=false; _cupBuy.result=null;
+  const s=document.getElementById('cup-buy-month');
+  if(s){ const o=cupBuyoutMonthOptions(U.billDate); s.disabled=!o.length;
+    s.innerHTML=o.length?o.map(m=>`<option value="${m}"${m===U.month?' selected':''}>${m}</option>`).join(''):'<option value="">先填帳單編制日</option>'; }
+  cupBuyRenderPreview();
+}
+function cupBuyOnMonth(v){ const U=_cupBuy.up=_cupBuy.up||{}; U.month=String(v||''); U.overwriteOk=false; _cupBuy.result=null; cupBuyRenderPreview(); }
+function cupBuyOnOverwrite(on){ if(_cupBuy.up) _cupBuy.up.overwriteOk=!!on; cupBuyRenderPreview(); }
+function cupBuyRenderPreview(){
+  const box=document.getElementById('cup-buy-preview'); if(!box) return;
+  const U=_cupBuy.up||{}, P=U.parsed, res=_cupBuy.result;
+  const resHtml=res?`<div class="cup-buy-result cup-buy-result-${res.kind}">${_cupBuyEsc(res.text)}</div>`:'';
+  if(U.reading){ box.innerHTML='<div class="cup-buy-pv">讀取中…</div>'+resHtml; return; }
+  if(U.err){ box.innerHTML=`<div class="cup-buy-pv"><div class="cup-buy-problems">${_cupBuyEsc(U.err)}</div></div>`+resHtml; return; }
+  if(!P){ box.innerHTML=resHtml; return; }
+  const w=cupBuyWaiting(), docReady=!!(_cupBuy.doc&&!_cupBuy.docErr);
+  const chk=docReady?cupBuyoutCheckSave(_cupBuy.doc, U.month, P):{ block:[], overwrite:null };
+  const dateOk=cupBuyoutValidDate(U.billDate||'');
+  const sum=`<div class="cup-buy-pvhead">預覽（還沒存）：帳單 <b>${_cupBuyEsc(P.billNo||'—')}</b> · <b>${_cupBuyNum(P.qty)}</b> 件 · <b>${P.poCount}</b> 張 PO · <b>${P.skuCount}</b> 個 SKU · 含稅 <b>${momoMoney(P.taxed)}</b> · 未稅 <b>${momoMoney(P.untaxed)}</b> · 稅 <b>${momoMoney(P.tax)}</b></div>`;
+  const map=(_cupBuy.doc&&_cupBuy.doc.map)||{}, mapEmpty=!Object.keys(map).length;
+  const skuRows=P.skus.map(k=>{ const s=P.bySku[k], o=_cupBuyHas(map,k)?map[k].origin:(mapEmpty&&CUP_BUYOUT_MAP_SEED[k]?CUP_BUYOUT_MAP_SEED[k]:'');
+    return `<tr><td class="tl cup-buy-sku">${_cupBuyEsc(k)}</td><td class="tl">${_cupBuyEsc(s.name)}</td><td>${_cupBuyNum(s.qty)}</td><td>${s.units.map(u=>momoMoney(u)).join('、')}</td><td>${momoMoney(s.taxed)}</td><td class="tl">${o?_cupBuyEsc(o):'<span class="cup-buy-tag cup-buy-tag-miss">缺對照</span>'}</td></tr>`; }).join('');
+  const skuTbl=P.skus.length?`<div class="tscroll"><table class="mm-ptbl cup-buy-tbl"><thead><tr><th class="mm-th tl">酷澎 SKU</th><th class="mm-th tl">品名</th><th class="mm-th">件數</th><th class="mm-th">含稅單價</th><th class="mm-th">含稅金額</th><th class="mm-th tl">原廠編號</th></tr></thead><tbody>${skuRows}</tbody></table></div>`:'';
+  const probs=P.problems.length?`<div class="cup-buy-problems"><b>檔案有 ${P.problems.length} 個問題，不能存：</b><ul>${P.problems.map(p=>`<li>${_cupBuyEsc(p.msg)}</li>`).join('')}</ul></div>`:'';
+  const warns=P.warnings.length?`<div class="cup-buy-warns"><b>請確認（不擋存檔）：</b><ul>${P.warnings.map(p=>`<li>${_cupBuyEsc(p.msg)}</li>`).join('')}</ul></div>`:'';
+  const blocks=chk.block.filter(x=>(P.ok||x!=='檔案有問題，不能存') && (U.month||x.indexOf('帳月格式')<0));   // 檔案問題、還沒選帳月已有別的提示，不重複
+  const blockHtml=blocks.length?`<div class="cup-buy-problems">${blocks.map(x=>`<div>${_cupBuyEsc(x)}</div>`).join('')}</div>`:'';
+  const ov=chk.overwrite;
+  const ovHtml=ov?`<div class="cup-buy-warns">${_cupBuyEsc(U.month)} 已經有帳單 <b>${_cupBuyEsc(ov.billNo)}</b>（${_cupBuyEsc(ov.by)} ${_cupBuyAt(ov.at)} 上傳${ov.file?'，'+_cupBuyEsc(ov.file):''}），存檔會整份覆蓋${ov.same?'':'成帳單 '+_cupBuyEsc(P.billNo)}。<label class="cup-buy-ovchk"><input type="checkbox" ${U.overwriteOk?'checked':''} onchange="cupBuyOnOverwrite(this.checked)"> 我確定要覆蓋</label></div>`:'';
+  const why=[];
+  if(!P.ok) why.push('檔案有問題');
+  if(!dateOk) why.push('先填帳單編制日');
+  else if(!U.month) why.push('先選帳月');
+  if(!docReady) why.push(w&&w.err?w.err:'雲端買斷資料還沒到');
+  if(blocks.length) why.push('見上方紅字');
+  if(ov&&!U.overwriteOk) why.push('勾「我確定要覆蓋」');
+  const can=!why.length&&!_cupBuy.saving;
+  const btn=`<div class="cup-buy-actions"><button class="mm-btn-primary" ${can?'':'disabled'} onclick="cupBuyConfirmSave()">${_cupBuy.saving?'存檔中…':'存檔到雲端'}</button><span class="mm-gen-hint">${_cupBuyEsc(why.length?why.join('；'):(U.month?'存到帳月 '+U.month:''))}</span></div>`;
+  box.innerHTML=`<div class="cup-buy-pv">${sum}${probs}${warns}${skuTbl}${blockHtml}${ovHtml}${btn}</div>`+resHtml;
+}
+async function cupBuyConfirmSave(){
+  if(_roSyncBlocked('cupBuyConfirmSave')) return;
+  if(_cupBuy.saving) return;
+  const U=_cupBuy.up||{}, P=U.parsed, month=U.month;
+  const done=(kind,text)=>{ _cupBuy.result={kind,text}; _cupBuy.saving=false; cupBuyRenderPreview(); };
+  if(!P||!P.ok||!cupBuyoutValidDate(U.billDate||'')||!month){ done('err','檔案、編制日或帳月還沒好，沒有存'); return; }
+  const C=window.__cloudCoupangBuyout;
+  if(!C){ done('err','雲端還沒準備好，沒有存'); return; }
+  _cupBuy.saving=true; _cupBuy.result=null; cupBuyRenderPreview();
+  let cur;
+  try{ const snap=await C.getDoc('server'); cur=(snap&&snap.exists())?(snap.data()||{}):{}; }
+  catch(e){ done('err','讀不到雲端現值，沒有存：'+((e&&e.message)||e)); return; }
+  const chk=cupBuyoutCheckSave(cur, month, P);   // 預覽之後別人可能剛存過：用伺服器現值再檢查一次
+  if(chk.block.length){ done('err','沒有存：'+chk.block.join('；')); return; }
+  if(chk.overwrite && !U.overwriteOk){ done('err','雲端的 '+month+' 剛有人存了帳單 '+chk.overwrite.billNo+'，請確認後勾「我確定要覆蓋」再存'); return; }
+  const at=Date.now(), by=momoCurrentUserName()||'';
+  const rec=cupBuyoutBillRecord(P, { billDate:U.billDate, file:U.fileName, at, by });
+  const seed=cupBuyoutSeedPairs(cur.map, at);
+  const pairs=[[['schema'],1],[['bills',month],rec]].concat(seed);
+  let r;
+  try{ r=await C.writePaths(pairs); }
+  catch(e){ done('err','寫入失敗：'+((e&&e.message)||e)); return; }
+  if(!r){ done('err','被唯讀或本機防護擋下，沒有寫入'); return; }
+  if(!r.ok){
+    done('err', r.why==='readback'?('寫入後讀回不一致：'+(r.bad||[]).join('、')+'。請重新整理確認雲端內容，再決定要不要重存。')
+      :(r.why==='readback-error'?'寫入後讀回失敗（'+(r.error||'')+'），不確定有沒有存到。請重新整理確認。':'寫入沒有成功'));
+    return;
+  }
+  console.info('[酷澎買斷] 已存帳單', month, rec.billNo, seed.length?('（同時寫入 SEED 對照 '+seed.length+' 筆）'):'');
+  _cupBuy.saving=false;
+  _cupBuy.result={ kind:'ok', text:'已存檔並讀回確認：'+month+' 帳單 '+rec.billNo+(seed.length?'（另寫入 '+seed.length+' 筆預設 SKU 對照）':'') };
+  _cupBuy.up=null; _cupBuy.month=month; _cupBuy.sub='report';
+  if(typeof showToast==='function') showToast(_cupBuy.result.text,'success',4000);
+  cupBuyRender();
+}
+// ── 匯出 Excel（上方大數字 → 空一列 → 逐 SKU 表 → 合計列；寫檔共用 cupXlsxWrite）──
+function cupBuyExportExcel(){
+  const month=_cupBuy.month, bill=cupBuyBills()[month];
+  if(cupBuyWaiting()||!bill){ alert('尚無資料可匯出'); return; }
+  const R=cupBuyReportOf(month), T=R.totals, pct=v=>v==null?'':+(v*100).toFixed(1);
+  const stat={ ok:'正常', noMap:'缺對照', noCost:'缺成本' };
+  const aoa=[
+    ['項目','數值'],
+    ['帳月',month],['帳單號碼',String(bill.billNo||'')],['帳單編制日',String(bill.billDate||'')],
+    ['未稅營收',T.untaxed],['成本',T.cost],['淨利',Math.round(T.net)],['淨利率',pct(T.rate)],['毛利率',pct(T.rate)],
+    ['件數',T.qty],['PO 張數',T.poCount],['含稅合計',T.taxed],['缺對照／缺成本 SKU',T.noMap+T.noCost],
+    [],
+    ['酷澎 SKU','品名','件數','含稅單價','未稅營收','原廠編號','單位成本','成本','淨利','淨利率','PO 張數','狀態'],
+    ...R.rows.map(r=>{ const miss=r.status!=='ok'?stat[r.status]:null;
+      return [String(r.sku), r.name, r.qty, r.units.length===1?r.units[0]:r.units.join('、'), r.untaxed, r.origin||'',
+        r.unitCost==null?'':r.unitCost, miss||r.cost, miss||Math.round(r.net), miss?'':pct(r.rate), r.poCount, stat[r.status]]; }),
+    ['合計', T.skuCount+' 個 SKU', T.qty, '', T.untaxed, '', '', T.cost, Math.round(T.net), pct(T.rate), T.poCount, (T.noMap+T.noCost)?('不含 '+(T.noMap+T.noCost)+' 個缺對照／缺成本'):''],
+  ];
+  cupXlsxWrite(aoa, '買斷', month);
+}
+// 本機測試（只在 localhost／127.0.0.1 定義）：__cupBuyoutMock(true|'readback-fail'|'readback-error'|'blocked'|false)
+//   把 window.__cloudCoupangBuyout 換成記憶體版（getDoc／subscribe／writePaths），寫入只改記憶體；畫面上方顯示「模擬模式」橫幅。
+//   'readback-fail'＝寫完回 {ok:false,why:'readback'}（資料仍寫進記憶體，模擬讀回對不上）；'readback-error'＝寫完回讀回失敗；'blocked'＝回 undefined（同被防護擋下）。
+//   false＝換回真的物件、清掉記憶體資料、重新訂閱。
+if(typeof location!=='undefined' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+  window.__cupBuyoutMock=function(mode){
+    const resub=()=>{ try{ if(_cupBuy.unsub) _cupBuy.unsub(); }catch(e){} _cupBuy.unsub=null; _cupBuy.subbed=false; _cupBuy.doc=null; _cupBuy.docErr=''; _cupBuy.result=null;
+      if(_cupBuyActive()){ cupBuyEnsureSub(); cupBuyRender(); } };
+    if(mode===false||mode==null){
+      if(_cupBuyMock){ window.__cloudCoupangBuyout=_cupBuyMock.real; _cupBuyMock=null; }
+      resub(); return '已關閉模擬模式';
+    }
+    const m=mode===true?'ok':String(mode);
+    if(['ok','readback-fail','readback-error','blocked'].indexOf(m)<0) throw new Error("mode 要是 true／'readback-fail'／'readback-error'／'blocked'／false");
+    if(_cupBuyMock){ _cupBuyMock.mode=m; if(_cupBuyActive()) cupBuyRender(); return '模擬模式改成 '+m; }
+    const real=window.__cloudCoupangBuyout, TS=Symbol('mockTS'), DEL=Symbol('mockDEL');
+    let mem={}; const subs=new Set();
+    const clone=o=>JSON.parse(JSON.stringify(o));
+    const snapOf=()=>{ const has=Object.keys(mem).length>0, d=clone(mem); return { exists:()=>has, data:()=>d }; };
+    const fire=()=>subs.forEach(s=>{ try{ s(clone(mem)); }catch(e){ console.warn(e); } });
+    const val=v=>v===TS?Date.now():(Array.isArray(v)?v.map(val):(v&&typeof v==='object'?Object.fromEntries(Object.entries(v).filter(([,x])=>x!==DEL).map(([k,x])=>[k,val(x)])):v));
+    const mock={ TS, DELETE:DEL,
+      getDoc:async()=>snapOf(),
+      subscribe:(cb)=>{ subs.add(cb); setTimeout(()=>{ if(subs.has(cb)) cb(clone(mem)); },0); return ()=>subs.delete(cb); },
+      writePaths:async(pairs)=>{
+        const mode=_cupBuyMock&&_cupBuyMock.mode;
+        if(mode==='blocked'){ console.warn('[酷澎買斷 mock] 模擬被防護擋下，沒有寫'); return undefined; }
+        (pairs||[]).forEach(([segs,v])=>{ let o=mem; for(let i=0;i<segs.length-1;i++){ if(!o[segs[i]]||typeof o[segs[i]]!=='object') o[segs[i]]={}; o=o[segs[i]]; }
+          const k=segs[segs.length-1]; if(v===DEL) delete o[k]; else o[k]=val(v); });
+        console.info('[酷澎買斷 mock] 寫入（只在記憶體）', pairs.map(p=>p[0].join('.')));
+        fire();
+        if(mode==='readback-fail') return { ok:false, why:'readback', bad:[pairs[pairs.length-1][0].join('.')] };
+        if(mode==='readback-error') return { ok:false, why:'readback-error', error:'模擬讀回失敗' };
+        return { ok:true };
+      },
+      _mem:()=>clone(mem) };
+    _cupBuyMock={ mode:m, real };
+    window.__cloudCoupangBuyout=mock;
+    resub();
+    return '已開啟模擬模式（'+m+'）：買斷資料只在記憶體';
+  };
 }
 function setCoupangShop(shop,btn){
-  if(shop===CUP_BUYOUT_TAB){ cupShowBuyoutPlaceholder(btn); return; }   // 買斷＝說明頁：在開訂閱、清其他通路畫面之前就攔下
+  if(shop===CUP_BUYOUT_TAB){ cupBuyEnter(btn); return; }   // 買斷：自己的分頁（cupBuy*），在開商城訂閱、清其他通路畫面之前就攔下；商城路徑不動
   // ⚡ 懶載酷澎組（coupang_reports/msf/note）。含總表：酷澎逐店表需要各店 coupang doc；切回同平台不重訂。
   try{ if(typeof window.__loadCoupangSubs==='function') window.__loadCoupangSubs(); }catch(e){}
   // 酷澎頁的成本一律接雲端成本表：不看本機有沒有（本機有舊表也要訂閱，不然一直用舊表算）。momoCostEnsureCloud 只開成本表訂閱（#531，載過不重訂；不開 MOMO 組），
@@ -32266,6 +32676,21 @@ function cupProfitTabHTML(shop){
     <div id="cup-tbl-${shop}"><div class="empty"><div class="empty-hint">到「訂單明細」上傳我的訂單（＋選填 MSF）後產表</div></div></div>`;
 }
 function cupSelectMonth(shop, month){ _cupSelMonth[shop]=month; cupPageResetOpen(shop); cupRenderSub(shop); }   // 切月份：合併商品頁的展開狀態重設
+/* ═══ CUP-SHARED-PURE-BEGIN：酷澎商城與買斷共用的「比上月」文字與比率顏色（2026-12-03 從 cupRenderProfitBody／renderCoupangTableBody 抽出，商城輸出逐字不變）；
+   node 測試 scripts/coupang-buyout.test.cjs 拿抽出前的寫法逐字比對 ═══ */
+// 比上月（金額、件數）：'較 N月 ▲12.3% (+1,234)'；上月是 0 ⇒ 不寫百分比。prevM＝'YYYY-MM'
+function cupCmpText(cur, pv, prevM){ const d=cur-pv, pct=pv?(d/Math.abs(pv)*100):null; return '較 '+(+prevM.slice(5,7))+'月 '+(d>=0?'▲':'▼')+(pct!=null?Math.abs(pct).toFixed(1)+'%':'')+' ('+(d>=0?'+':'')+Math.round(d).toLocaleString()+')'; }
+// 比上月（比率，單位 %）：'較上月 +1.2pp'
+function cupCmpPpText(curPct, pvPct){ const dd=curPct-pvPct; return '較上月 '+(dd>=0?'+':'')+dd.toFixed(1)+'pp'; }
+// 比率顏色（v＝小數，0.25＝25%）：≥25% good、<0 bad、其他 mid；null ⇒ ''（不上色）。商城對應成 CUP_RATE_TONE_COLOR，買斷對應成 class
+function cupRateTone(v){ if(v==null) return ''; return (v*100)>=25?'good':((v*100)<0?'bad':'mid'); }
+const CUP_RATE_TONE_COLOR={ good:'#10b981', bad:'#dc2626', mid:'#374151' };
+/* ═══ CUP-SHARED-PURE-END ═══ */
+// 匯出 Excel 寫檔（商城、買斷共用）：工作表「酷澎淨利」，檔名「酷澎_{名稱}_{YYYY-MM}_淨利.xlsx」
+function cupXlsxWrite(aoa, label, month){
+  const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '酷澎淨利');
+  const safe=String(label).replace(/[\\/:*?"<>|]/g,''); XLSX.writeFile(wb, '酷澎_'+safe+'_'+(month||'')+'_淨利.xlsx');
+}
 // 總表本體：載入選定月份的報表 → live 補成本 → KPI(較上期) → 費率規則 → 缺成本 chip → 退貨橫幅 → 表格
 function cupRenderProfitBody(shop){
   const month=_cupSelMonth[shop];
@@ -32289,11 +32714,11 @@ function cupRenderProfitBody(shop){
   try{ cupRenderSellThrough(shop, rows, !!saved, month); }catch(e){ console.warn('[酷澎動銷率] 計算失敗',e); }   // PR-C1：本機商品主檔 → 動銷率（沒有主檔維持佔位）
   // 較上期
   const prevM=month?cupPrevMonth(month):null; const prev=prevM?cupLoadReport(shop,prevM):null;
-  const cmpTxt=(cur,pv)=>{ const d=cur-pv, pct=pv?(d/Math.abs(pv)*100):null; return '較 '+(+prevM.slice(5,7))+'月 '+(d>=0?'▲':'▼')+(pct!=null?Math.abs(pct).toFixed(1)+'%':'')+' ('+(d>=0?'+':'')+Math.round(d).toLocaleString()+')'; };
+  const cmpTxt=(cur,pv)=>cupCmpText(cur,pv,prevM);   // 2026-12-03 抽成共用（買斷也用），字串不變
   if(prev){ const pr=cupEnrichRows(prev.rows||[]); const pk=cupKpi(pr);
     const rc=document.getElementById('cup-kv-rev-cmp-'+shop); if(rc){rc.textContent=cmpTxt(kpi.rev,pk.rev);rc.style.color=kpi.rev>=pk.rev?'#10b981':'#ef4444';}
     const nc=document.getElementById('cup-kv-net-cmp-'+shop); if(nc){nc.textContent=cmpTxt(kpi.net,pk.net);nc.style.color=kpi.net>=pk.net?'#10b981':'#ef4444';}
-    const tc=document.getElementById('cup-kv-rate-cmp-'+shop); if(tc){ if(kpi.rate!=null&&pk.rate!=null){const dd=kpi.rate-pk.rate;tc.textContent='較上月 '+(dd>=0?'+':'')+dd.toFixed(1)+'pp';tc.style.color=dd>=0?'#10b981':'#ef4444';} else tc.textContent=''; }
+    const tc=document.getElementById('cup-kv-rate-cmp-'+shop); if(tc){ if(kpi.rate!=null&&pk.rate!=null){const dd=kpi.rate-pk.rate;tc.textContent=cupCmpPpText(kpi.rate,pk.rate);tc.style.color=dd>=0?'#10b981':'#ef4444';} else tc.textContent=''; }
     const qc=document.getElementById('cup-kv-qty-cmp-'+shop); if(qc){qc.textContent=cmpTxt(kpi.qty||0,pk.qty||0);qc.style.color=(kpi.qty||0)>=(pk.qty||0)?'#10b981':'#ef4444';}
   } else { ['rev','net','rate','qty'].forEach(k=>{const e=document.getElementById('cup-kv-'+k+'-cmp-'+shop);if(e)e.textContent='（無上月報表可比）';}); }
   const monthCoupon=rows.reduce((s,r)=>s+(Number(r.sellerCoupon)||0),0);
@@ -32429,8 +32854,7 @@ function cupExportExcel(shop){
   };
   // 2026-11-25：最後加兩欄「Wing 商品 ID」「商品頁 ID」（既有欄位順序不動；ID 一律存文字，Excel 才不會把長數字變科學記號）
   const aoa=[cols.map(c=>c.label).concat(['Wing 商品 ID','商品頁 ID']), ...rows.map(r=>cols.map(c=>cellVal(r,c)).concat([cupSidText(cupSidOf(shop,r.dispId,r.code)), String(r.dispId||'')]))];
-  const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '酷澎淨利');
-  const safe=String(cupShopDisplay(shop)).replace(/[\\/:*?"<>|]/g,''); XLSX.writeFile(wb, '酷澎_'+safe+'_'+(_cupSelMonth[shop]||'')+'_淨利.xlsx');
+  cupXlsxWrite(aoa, cupShopDisplay(shop), _cupSelMonth[shop]);   // 2026-12-03 寫檔抽成共用（買斷也用），檔名、工作表名不變
 }
 // 訂單明細分頁＝上傳頁（比照 MO+：我的訂單*必要* / MSF退貨 / price_inventory + 產生預覽）
 function cupRenderUploadTab(shop){
@@ -33251,7 +33675,7 @@ function renderCoupangTableBody(shop){
       const disp=c.fmt?fmtFns[c.fmt](v):(v==null?'':v);
       const cls=CUP_TABLE_LEFT_COLS.has(c.k)?'tl':'';
       // 照抄 MO+ 毛利率(margin)規則：% 欄粗體+條件色（≥25%綠／<0紅／否則#374151）；金額/其餘欄不加色不加粗
-      const extra=(c.k==='netRate'||c.k==='grossRate')&&v!=null?`font-weight:700;color:${(v*100)>=25?'#10b981':((v*100)<0?'#dc2626':'#374151')};`:'';
+      const extra=(c.k==='netRate'||c.k==='grossRate')&&v!=null?`font-weight:700;color:${CUP_RATE_TONE_COLOR[cupRateTone(v)]};`:'';   // 顏色規則共用 cupRateTone（買斷也用）
       return`<td class="${cls}" style="${stk(c.k,false)}${extra}">${disp}</td>`;
     }).join('');
   const rowTr=r=>`<tr onclick="cupOpenAnalysis('${shop}','${r.code}')" style="cursor:pointer">${tdsOf(r)}</tr>`;
@@ -36465,6 +36889,7 @@ Object.assign(window, {
   cpRowDragStart,cpRowDragOver,cpRowDragEnter,cpRowDragLeave,cpRowDrop,cpRowDragEnd,
   cupColDragStart,cupColDragOver,cupColDragEnter,cupColDragLeave,cupColDrop,cupColDragEnd,cupColResizeDrag,
   renderCoupangTableBody,cupSetSub,cupSelectMonth,cupOpenMissingCostPanel,cupMissCostSave,cupExportExcel,cupRenderShop,
+  cupBuySetSub,cupBuySelectMonth,cupBuyOnFile,cupBuyOnDate,cupBuyOnMonth,cupBuyOnOverwrite,cupBuyConfirmSave,cupBuyMapEdit,cupBuyMapCancel,cupBuyMapSave,cupBuyExportExcel,   // 酷澎買斷分頁（2026-12-03 塊 2）
   toggleCupHiddenCol,resetCupHiddenCols,resetCupColOrder,openCupColPicker,
   cupPickRowDragStart,cupPickRowDragOver,cupPickRowDragEnter,cupPickRowDragLeave,cupPickRowDrop,cupPickRowDragEnd,
   cupSetSort,cupOnSearch,cupSetPageMode,cupTogglePage,cupPageNoteSync,onCupPageNoteChange,cupOpenAnalysis,cupCloseAnalysis,

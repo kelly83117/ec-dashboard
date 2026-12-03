@@ -2449,13 +2449,68 @@ td .km-cmp,.km-sub .km-cmp{display:inline;margin:0;}
 .cup-ov-note{margin-bottom:12px;font-size:12px;line-height:1.6;color:var(--text-muted);}
 .cup-ov-banner{margin-bottom:10px;}
 .cup-ov-kpis{margin-bottom:16px;}
-/* 酷澎通路列的「買斷」（2026-11-19，準備中說明頁）：按鈕字級同旁邊兩顆（它們是 inline 15px；RWD 的 !important 照樣蓋得過這條），灰色圓點，說明框。 */
+/* 酷澎通路列的「買斷」：按鈕字級同旁邊兩顆（它們是 inline 15px；RWD 的 !important 照樣蓋得過這條），灰色圓點，分頁容器的內距。 */
 .stab.stab-cup-buyout{font-size:15px;}
 .sdot-cup-buyout{background:var(--text-faint);}
 .cup-buyout-page{padding:16px 20px;}
-.cup-buyout-box{max-width:720px;padding:16px 18px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);}
-.cup-buyout-title{margin-bottom:8px;font-size:15px;font-weight:700;color:var(--text);}
-.cup-buyout-text{font-size:13px;line-height:1.8;color:var(--text-muted);}
+/* 酷澎「買斷」分頁（2026-12-03 塊 2：上傳帳單＋報表＋SKU 對照）。顏色都走 :root 變數，不動 --bg；頂部大數字、表格、上傳列用現成的 mm-*。
+   比率顏色規則跟商城共用 cupRateTone（≥25% good／<0 bad／其他 mid），值同商城寫死的那三個色。 */
+:root{--cup-buy-pill-on:#0ea5e9;--cup-buy-rate-bad:#dc2626;--cup-buy-rate-mid:#374151;--cup-buy-rate-v:#6366f1;}
+.cup-buy-bar{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap;align-items:center;}
+.cup-buy-pill{padding:5px 14px;border-radius:7px;font-size:13px;font-weight:600;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--text-muted);}
+.cup-buy-pill.on{border-color:var(--cup-buy-pill-on);background:var(--cup-buy-pill-on);color:var(--surface);}
+.cup-buy-tbtn{margin-left:auto;padding:5px 14px;border-radius:7px;font-size:13px;font-weight:600;border:1px solid var(--border);background:var(--surface);color:var(--text-muted);cursor:pointer;}
+.cup-buy-mock{margin-bottom:12px;background:var(--info-soft);border:1px solid var(--info);color:var(--text);font-weight:600;}
+.cup-buy-empty{padding:28px 12px;text-align:center;font-size:13px;color:var(--text-muted);}
+.cup-buy-err{color:var(--danger);}
+.cup-buy-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+.cup-buy-meta{font-size:12px;color:var(--text-muted);}
+.cup-buy-kpis{margin-bottom:10px;}
+.cup-buy-rate-v{color:var(--cup-buy-rate-v);}
+.cup-buy-kpi-sub{margin-left:4px;font-size:12px;font-weight:600;color:var(--text-muted);}
+.cup-buy-cmp-up{color:var(--success);}
+.cup-buy-cmp-down{color:var(--danger);}
+.cup-buy-cmp-none{color:var(--text-muted);font-weight:400;}
+.cup-buy-note{margin:8px 0;font-size:11px;line-height:1.6;color:var(--text-muted);}
+.cup-buy-tbl{width:100%;border-collapse:collapse;}
+.cup-buy-tbl td,.cup-buy-tbl th{white-space:nowrap;font-variant-numeric:tabular-nums;}
+.cup-buy-tbl td.cup-buy-origincell{white-space:normal;min-width:150px;}
+.cup-buy-sku{font-variant-numeric:tabular-nums;}
+.cup-buy-tbl td.cup-buy-rate{font-weight:700;}
+.cup-buy-tbl td.cup-buy-tone-good{color:var(--success);}
+.cup-buy-tbl td.cup-buy-tone-bad{color:var(--cup-buy-rate-bad);}
+.cup-buy-tbl td.cup-buy-tone-mid{color:var(--cup-buy-rate-mid);}
+.cup-buy-tbl td.cup-buy-miss{color:var(--cup-buy-rate-bad);font-weight:600;}
+.cup-buy-tbl td.cup-buy-nocost{color:var(--warn);font-weight:600;}
+.cup-buy-tbl td.cup-buy-dash{color:var(--text-muted);}
+.cup-buy-tbl tfoot tr.cup-buy-total td{border-top:2px solid var(--border);font-weight:700;background:var(--surface);}
+.cup-buy-foot-flag{color:var(--warn);}
+.cup-buy-footnote{margin-top:6px;font-size:11px;color:var(--text-muted);}
+.cup-buy-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:9px;font-size:11px;font-weight:600;line-height:18px;}
+.cup-buy-tag-miss{background:var(--danger-soft);color:var(--cup-buy-rate-bad);}
+.cup-buy-tag-nocost{background:var(--warn-soft);color:var(--text);}
+.cup-buy-edit,.cup-buy-mapcancel{margin-left:4px;padding:0 6px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--text-muted);font-size:12px;cursor:pointer;}
+.cup-buy-mapwrap{display:inline-flex;gap:4px;align-items:center;}
+.cup-buy-mapinp{width:96px;padding:2px 6px;border:1px solid var(--border);border-radius:5px;font-size:12px;}
+.cup-buy-mapbtn{padding:2px 10px;border:none;border-radius:5px;background:var(--success);color:var(--surface);font-size:12px;font-weight:600;cursor:pointer;}
+.cup-buy-mapbtn:disabled,.cup-buy-mapcancel:disabled{opacity:.5;cursor:default;}
+.cup-buy-mapmsg{margin-top:3px;font-size:11px;line-height:1.4;white-space:normal;}
+.cup-buy-mapmsg-ok{color:var(--success);}
+.cup-buy-mapmsg-warn{color:var(--text);background:var(--warn-soft);padding:2px 4px;border-radius:4px;}
+.cup-buy-mapmsg-err{color:var(--cup-buy-rate-bad);}
+.cup-buy-up{max-width:900px;}
+.cup-buy-upnote{background:var(--info-soft);border:1px solid var(--info);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:14px;color:var(--text);}
+.cup-buy-date{padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;}
+.cup-buy-pv{border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-top:12px;font-size:13px;}
+.cup-buy-pvhead{margin-bottom:10px;line-height:1.7;}
+.cup-buy-problems{margin:10px 0;padding:8px 12px;border:1px solid var(--danger);border-radius:var(--radius-sm);background:var(--danger-soft);color:var(--cup-buy-rate-bad);line-height:1.7;}
+.cup-buy-warns{margin:10px 0;padding:8px 12px;border:1px solid var(--warn);border-radius:var(--radius-sm);background:var(--warn-soft);color:var(--text);line-height:1.7;}
+.cup-buy-problems ul,.cup-buy-warns ul{margin:4px 0 0;padding-left:20px;}
+.cup-buy-ovchk{display:inline-flex;align-items:center;gap:4px;margin-left:8px;font-weight:700;cursor:pointer;}
+.cup-buy-actions{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;}
+.cup-buy-result{margin-top:10px;padding:8px 12px;border-radius:var(--radius-sm);font-size:13px;font-weight:600;line-height:1.6;}
+.cup-buy-result-ok{background:var(--success-soft);color:var(--text);border:1px solid var(--success);margin-bottom:12px;}
+.cup-buy-result-err{background:var(--danger-soft);color:var(--cup-buy-rate-bad);border:1px solid var(--danger);}
 /* 酷澎淨利表「合併商品頁」（2026-11-19，Inna）：搜尋框旁的切換、商品頁外層列、展開後的規格列。顏色都走變數，不動 --bg。 */
 :root{--cup-pg-row-bg:var(--surface);--cup-pg-mem-bg:#f9fafb;--cup-pg-seg-on:#0ea5e9;--cup-pg-shadow:2px 0 5px -2px rgba(15,23,42,.18);}
 .cup-pm-seg{display:inline-flex;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;background:var(--surface);}

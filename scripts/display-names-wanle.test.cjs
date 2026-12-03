@@ -59,7 +59,8 @@ const prof = read('js/profit.js');
 const cupSrc = line(prof, /^const CUP_SHOP_DISPLAY=.*$/m) + '\n' + line(prof, /^function cupShopDisplay\(shop\).*$/m);
 const C = new Function(cupSrc + '\nreturn { cupShopDisplay };')();
 eq([C.cupShopDisplay('麻吉'), C.cupShopDisplay('露營館'), C.cupShopDisplay('總表')], ['好麻吉', '玩樂', '總表'], '淨利表酷澎顯示名');
-ok(prof.includes("const safe=String(cupShopDisplay(shop)).replace(") && prof.includes("'酷澎_'+safe+'_'"), '淨利表酷澎匯出檔名用 cupShopDisplay ⇒「酷澎_玩樂_…」');
+// 2026-12-03 寫檔抽成 cupXlsxWrite（商城、買斷共用），檔名規則不變：商城傳 cupShopDisplay(shop)
+ok(prof.includes("cupXlsxWrite(aoa, cupShopDisplay(shop), _cupSelMonth[shop]);") && prof.includes("const safe=String(label).replace(") && prof.includes("'酷澎_'+safe+'_'"), '淨利表酷澎匯出檔名用 cupShopDisplay ⇒「酷澎_玩樂_…」');
 ok(!/CUP_SHOP_EXPORT_NAME|_kpiShopLabelExport|KPI_EXPORT_KEEP_NAME/.test(prof), '匯出不再保留舊名（helper 已移除）');
 const kStart = prof.indexOf('const KPI_SHOP_LABELS={'), kEnd = prof.indexOf('function _kpiShopLabel(shop)');
 const kSrc = prof.slice(kStart, prof.indexOf('\n', kEnd));
