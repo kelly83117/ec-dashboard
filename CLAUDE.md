@@ -68,8 +68,9 @@ Firestore。動工前請先讀完本檔與 [PROJECT_MAP.md](PROJECT_MAP.md)、
    判斷防護碼有沒有殘留要看 `grep -c "TEST_NOWRITE v2 結束" js/firebase.js` 是 0（貼上防護碼時才是 1）。
    不要因為 repo 裡沒有防護碼就以為它被移除了、或去補一套測試環境切換。
 2. 在瀏覽器 F12 Console 看到紅字
-   **「TEST_NOWRITE v2 已啟用：35 個物件 / 55 個寫入方法已停用」**，才能放心測。
-   **判斷標準是「物件數對不對」：必須是 35**（2026-11-18 酷澎商品主檔 C2 加 `__cloudCoupangProducts`（寫入只有 `setShop`）→ 34 變 35、方法 54 變 55——**防護碼實測**（floor 35、MUST 補 `['__cloudCoupangProducts','setShop']`；正本 `nowrite.txt` 改前備份 `nowrite.txt.bak-20261118`）。
+   **「TEST_NOWRITE v2 已啟用：36 個物件 / 56 個寫入方法已停用」**，才能放心測。
+   **判斷標準是「物件數對不對」：必須是 36**（2026-12-03 酷澎買斷塊 1 加 `__cloudCoupangBuyout`（寫入只有 `writePaths`）→ 35 變 36、方法 55 變 56（floor 36、MUST 補 `['__cloudCoupangBuyout','writePaths']`；正本 `nowrite.txt` 改前備份 `nowrite.txt.bak-20261203`）。
+   再之前：2026-11-18 酷澎商品主檔 C2 加 `__cloudCoupangProducts`（寫入只有 `setShop`）→ 34 變 35、方法 54 變 55——**防護碼實測**（floor 35、MUST 補 `['__cloudCoupangProducts','setShop']`；正本 `nowrite.txt` 改前備份 `nowrite.txt.bak-20261118`）。
    再之前：2026-11-06 #436 ④ ⑤ 合併：廣告調整封存加 `__cloudNotesArchive`（寫入 `createMonth`、`commitDelete`、`restoreMonth`）→ 33 變 34、方法 51 變 54——**防護碼實測**（floor 34、MUST 補這三支）。
    再之前：2026-11-06 #436 優化紀錄加 `__cloudOptlog`（寫入只有 `writePaths`）→ 32 變 33、方法 50 變 51——**防護碼實測**（floor 33、MUST 補 `['__cloudOptlog','writePaths']`）。
    再之前：2026-11-06 #436 商品調整加 `__cloudGrowth`（寫入只有 `writePaths`）→ 31 變 32、方法 49 變 50——**防護碼實測**（floor 32）。
@@ -99,7 +100,7 @@ Firestore。動工前請先讀完本檔與 [PROJECT_MAP.md](PROJECT_MAP.md)、
    **以實際防護碼輸出為準**；下方 table 的條數也**以工具實際印出的為準**。
    雲端物件全在 firebase.js，boot 就建好，跟 profit.js 何時載入無關。
    唯讀觀測點**不算**進物件數：`window.__profitArchivesReady()`、`window.__profitsCollectionReady()`（#315，profits collection
-   收過伺服器快照就回 true、之後一直是 true）這類都是函式、**刻意不以 `__cloud` 開頭**，不被防護包、不影響 35 / 55 這個基準。
+   收過伺服器快照就回 true、之後一直是 true）這類都是函式、**刻意不以 `__cloud` 開頭**，不被防護包、不影響 36 / 56 這個基準。
    #306 通路負責人存檔走既有的 `__cloudStore.setField`（寫 `ec.adjOwnerTimeline`），**沒有新增雲端物件**。
    開機時會攔到 1 筆既有寫入（`__cloudStore.setField` `['ec.seeded.v5', true]`），屬正常；開機不會有任何 `removeFields`。
    ⚠ 但 `__kpiMigrateToV2` / `__kpiSmokeTest` 這類 profit.js 的 console 函式，要**先進 KPI 或淨利表**
@@ -117,12 +118,12 @@ Firestore。動工前請先讀完本檔與 [PROJECT_MAP.md](PROJECT_MAP.md)、
    `['__cloudInsightByShop', 'updateNoteTx']`、`['__cloudIssues', 'create']`、`['__cloudIssues', 'update']`、
    `['__cloudIssueImage', 'setImage']`、`['__cloudIssueImage', 'removeImage']`、
    `['__cloudIssueNotes', 'create']`、`['__cloudIssueNotes', 'update']`、`['__cloudInventory', 'writePaths']`、`['__cloudHealthRules', 'writePaths']`、`['__cloudBooksRecon', 'writePaths']`、`['__cloudShopeePerf', 'setMonth']`、`['__cloudFridayRecon', 'writePaths']`，
-   還有 `['__cloudGrowth', 'writePaths']`、`['__cloudOptlog', 'writePaths']`、`['__cloudNotesArchive', 'createMonth']`、`['__cloudNotesArchive', 'commitDelete']`、`['__cloudNotesArchive', 'restoreMonth']`、`['__cloudCoupangProducts', 'setShop']`，物件下限改 35，否則新物件沒有 fail-loud 保護。
+   還有 `['__cloudGrowth', 'writePaths']`、`['__cloudOptlog', 'writePaths']`、`['__cloudNotesArchive', 'createMonth']`、`['__cloudNotesArchive', 'commitDelete']`、`['__cloudNotesArchive', 'restoreMonth']`、`['__cloudCoupangProducts', 'setShop']`、`['__cloudCoupangBuyout', 'writePaths']`，物件下限改 36，否則新物件沒有 fail-loud 保護。
    ⚠ **唯一的例外放行**：`__kpiSmokeTest()` 要驗真實 FieldPath 寫入，只寫 `app/kpi_smoke`
    （`smokeWritePaths` 在 firebase.js 寫死那份文件）。要跑它得在防護碼**之後**另貼一段「只把
    `smokeWritePaths` 換回真實寫入」的放行碼，console 會出現橘字 `KPI_SMOKE_ALLOW`。
    放行碼跟防護碼一樣**不進 repo**；沒貼放行碼時 `__kpiSmokeTest()` 會自己說「被攔下、沒有真的寫」。
-3. 沒看到這行紅字、或**物件數不是 35** → **絕對不要繼續操作，立刻關閉分頁**。
+3. 沒看到這行紅字、或**物件數不是 36** → **絕對不要繼續操作，立刻關閉分頁**。
    那代表有雲端物件沒被掃到，也就是有一條沒被保護的寫入路徑直通公司正式 Firestore。
 
 ⚠ **物件數會隨著新增雲端物件而變**（曾經是 4 物件 / 9 方法，早就過期）。不要當常數背，
@@ -135,7 +136,7 @@ grep -nE "^\s*(window\.)?__cloud[A-Za-z0-9_]*\s*=" js/firebase.js
 **這不是理論上的可能性 —— 2026-08-12 的實例**：當天 17:39 這份文件才把物件數更正成 13
 （commit `465a799`），**同一天** 23:31 同事的 `__cloudE001` 就 merge 進 main（PR #146，
 commit `1b2cce4`），數字當場變成 14 —— **不到六小時就過期**。所以永遠當場重數，
-不要相信文件上的數字（包括上面那個 35）。
+不要相信文件上的數字（包括上面那個 36）。
 
 🔴 **新增 Firestore collection 時，要同步補進 `C:\Users\keani\ec-tools\firestore-backup-v3.cjs` 的 `COLS`**（#494），不然 v3 備份不會備到它（v3 開跑會拿 repo 比對、印 🔴 提醒）。
 
@@ -220,7 +221,7 @@ ESM 有個致命陷阱必須牢記：
 5. **開站加速第二包（2026-11-26，firebase.js）**：開站就訂閱的 23 份文件（app/profit、PChome×5、博客來、FriDay、growth×4、optlog×11，約 4.5 MB）
    原地用 `__bootDefer(名稱, () => …)` 包起來（訂閱內容一字不改），等三條觸發取先到的、只跑一次：app.js 第一批 app/main 快照發的 `mainFirstSnapshot`、
    `__setupCloud` 失敗發的 `cloudSetupFailed`、保險 20 秒。🔴 **新增開站訂閱要嘛放進 `__bootDefer`，要嘛確定它很小、登入就需要**（`scripts/boot-subs-defer.test.cjs` 會數 23 份）。
-   - 唯讀觀測點（不以 `__cloud` 開頭，防護碼仍是 35／55）：`__bootSubsReady()`（`{started, reason, ranAt, done, pending}`）、`__bootSubsWhenReady(ms)`（不 reject）、
+   - 唯讀觀測點（不以 `__cloud` 開頭，防護碼仍是 36／56）：`__bootSubsReady()`（`{started, reason, ranAt, done, pending}`）、`__bootSubsWhenReady(ms)`（不 reject）、
      `__profitDocReady()`（＝app/profit 收到真快照）。本機測試 `__bootSubsSlowMock(秒|false)`（只在 localhost，重新整理才生效）。
    - **`__ensureProfit` 多等一件事**：profit.js 照舊馬上 import，但 `__profitReady` 要等 23 份到齊（最多 `PROFIT_BOOT_SUBS_WAIT_MS`＝15 秒，逾時照常放行、Console 列出還沒到的）。
      所以淨利表、KPI、PChome、工作日誌、健檢在資料到之前維持既有的「…載入中」佔位，profit.js 看到的狀態跟改版前一樣。
@@ -449,6 +450,15 @@ ESM 有個致命陷阱必須牢記：
   - **Console**：`__cupProductsMergeShadow(shop)`（只算）、`__cupProductsMergeEnforce(shop)`（單通路真寫、不看閘門，C3 驗收才用）、`__cupProductsState()`（含 cloud 欄位）、`__cupLastMergePlan`。本機測試 `__cupProductsMock({shop, newer, newerSkus, latestExport, fromCache, shardsSeen, from})`／`__cupProductsMock(null)`：只在 localhost／127.0.0.1 定義、只改記憶體；開著時 enforce 一律拒絕。node 測試 `scripts/coupang-products.test.cjs`。
   - **回滾**：先把閘門改回 false（只算不寫）並部署。要清雲端：刪掉 `coupang_products` 的 8 份 doc（或用 v3 備份還原），再清各電腦的 `ec_coupang_products_lastpushed|*`。程式回滾＝還原 C2／C3 的 commit（firebase.js 物件與 profit.js 要一起）。⚠ 雲端 → 本機只在本機沒有待推時才蓋，回滾不會丟掉還沒推的本機上傳。
   - 待辦：管理員容量提醒（app.js `__profitCapDocs`）還沒納入 `coupang_products/*`，目前只有 shadow log 與存檔時的每片大小。
+- `app/coupang_buyout` — 酷澎買斷（供應商後台 supplier.tw.coupang.com，酷澎向我們進貨）淨利表資料，**不放 app/main**。2026-12-03 塊 1：只有解析純函式與雲端物件，**還沒有任何畫面或呼叫端**（買斷分頁仍是佔位頁 `cupShowBuyoutPlaceholder`）。
+  - 來源＝每月帳單「下載明細」Excel（欄位 Grouping No.＝帳單號碼／PO No.／Sku No.／Sku Name／Unit Price(With VAT)／Inbound Qty／Adjust Qty／Total Qty，全是文字；沒有日期、沒有原廠編號）。帳單計的是入庫批次，同一張 PO 可能拆在兩個月的帳單。
+  - 解析：profit.js `cupBuyoutParseBill(rows)`（`CUP-BUYOUT-PURE-BEGIN/END`，node 測試 `scripts/coupang-buyout.test.cjs`）：前 10 列靠欄名找標題列、文字轉數字（去逗號／空白／NT$）、按 SKU 合併；有問題回 `ok:false` 與 `problems`（帶列號），有問題的列不算進合計。
+    🔴 單價是**含稅**；未稅＝整張帳單含稅合計 ÷1.05 再四捨五入（不要逐列先除），金額用「分」整數加總。11 月帳單 119609：91 件、7 張 PO、5 個 SKU、含稅 13,184／未稅 12,556／稅 628。
+  - 形狀 `{ schema:1, bills:{ 'YYYY-MM'(帳單編制日年月，上傳時手選):{ billNo, billDate, rows:[{po,sku,name,unit,inQty,adjQty,qty}], bySku:{ sku:{name,qty,taxed,units,pos} }, poCount, skuCount, qty, taxed, untaxed, tax, deduct:null, file, at, by } }, map:{ 酷澎 Sku No.:{ origin, name, by, at } } }`。
+    同帳月重傳＝`['bills',月]` 整塊覆蓋；同一個 Grouping No. 出現在不同帳月要擋（塊 2 上傳流程做）。`deduct`（應扣除）先留位置不做。
+  - 寫入只有 `window.__cloudCoupangBuyout.writePaths(pairs)`（共用 `kpiWriteTo`）：跟其他對帳物件不同，**寫完在物件裡從伺服器讀回逐 pair 比對**（`cupBuyoutSame`），一致回 `{ok:true}`、不一致 `{ok:false,why:'readback',bad}`、讀回失敗 `{ok:false,why:'readback-error'}`；被唯讀／本機防護擋下回 `undefined` → 一律 `r && r.ok`。不訂閱（不在開站 23 份裡）。
+  - SKU → 原廠編號：酷澎 SKU（5222…，15 碼）跟 Wing（商城）是兩套編號，現有資料都對不到，只能靠 `map`。已確定的放在 `CUP_BUYOUT_MAP_SEED`（6552＝A04-10、8361＝H360-01），**塊 2 第一次存檔寫進雲端 map，之後只認雲端**；SEED 不當讀取來源。成本當下查共用成本表（`momoLoadCostByOrigin`）。
+  - 定案（Gini 2026-12-03）：KPI 酷澎買斷 rev＝帳單含稅、稅金不寫（公式）、qty＝PO 張數、cost＝Σ 成本×件數、fee＝應扣除（沒有就 0），2026-06 以前手填值不覆蓋；2026-10 沒有明細，KPI 手填 rev 8,217（帳單 116623 含稅）。不做優化紀錄、工作日誌；酷澎總表不併入買斷。
 - **酷澎第二館＝playbox 玩樂盒子**（2026-11-23 確認；「MOUNTAINLIFE 露營館」已停、沒有營收）：
   - 淨利表／KPI／健檢的「露營館」＝playbox 玩樂盒子（**只改顯示名，資料 key 不動**）：顯示「玩樂」「商城-玩樂」（`CUP_SHOP_DISPLAY`、`KPI_SHOP_LABELS`、分頁按鈕、酷澎總表文字、health.js label）；
     店 key `'露營館'`、doc id `luying`、KPI 路徑 `coupang.商城-露營館`、本機 key、`app/optlog_露營館`、css 名稱都不動。匯出也顯示玩樂：KPI 月結表 Excel 的店名（`_kpiShopLabel`）、淨利表酷澎匯出檔名（`cupShopDisplay`，「酷澎_玩樂_…」）。

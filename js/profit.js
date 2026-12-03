@@ -28816,6 +28816,92 @@ function setMomoShop(shop,btn){
   if(kpiBlock)kpiBlock.style.display='none';
 }
 
+/* ═══ CUP-BUYOUT-PURE-BEGIN：酷澎買斷帳單明細解析（2026-12-03 塊 1）純函式；node 測試 scripts/coupang-buyout.test.cjs 用標記抽取，不碰 DOM／Store／localStorage／雲端 ═══
+   來源＝供應商後台每月帳單「下載明細」Excel（一張帳單一份），欄位全是文字型態。明細沒有日期、沒有原廠編號：帳月由上傳時手選（帳單編制日）、
+   原廠編號靠 app/coupang_buyout 的 map 對照（塊 2 起）。本塊沒有呼叫端。
+   cupBuyoutParseBill(rows)：rows＝二維陣列（SheetJS sheet_to_json(ws,{header:1,raw:false,defval:''})）。不丟例外；有任何 problem ⇒ ok:false，
+     有問題的那一列不算進合計（rows／bySku／qty／taxed 只含沒問題的列），其他照樣回傳給預覽用。
+   🔴 未稅＝整張帳單含稅合計 ÷1.05 後再四捨五入（不要逐列先除）；金額用「分」整數加總，避免浮點誤差。 */
+const CUP_BUYOUT_HEADERS={ billNo:'Grouping No.', po:'PO No.', sku:'Sku No.', name:'Sku Name', unit:'Unit Price(With VAT)', inQty:'Inbound Qty', adjQty:'Adjust Qty', qty:'Total Qty' };
+const CUP_BUYOUT_VAT=1.05;
+const CUP_BUYOUT_HEADER_SCAN=10;   // 標題列只在前 10 列找
+// 已確定的 SKU → 原廠編號（Gini 2026-12-03 定案）。塊 2 第一次存檔時寫進雲端 map，之後只認雲端；這裡不當讀取來源。
+const CUP_BUYOUT_MAP_SEED={ '522244896536552':'A04-10', '522244896538361':'H360-01' };
+function cupBuyoutHdrNorm(v){ return String(v==null?'':v).replace(/\s+/g,' ').trim().toLowerCase(); }
+function cupBuyoutId(v){ return String(v==null?'':v).replace(/\s+/g,''); }
+// 文字轉數字：去千分位逗號（半形／全形）、所有空白（含全形、NBSP、tab）、開頭 NT$／$。回 null＝空白、NaN＝不是數字。
+function cupBuyoutNum(v){
+  if(typeof v==='number') return isFinite(v)?v:NaN;
+  let s=String(v==null?'':v).replace(/[\s,，]/g,'');
+  if(s==='') return null;
+  s=s.replace(/^(-?)(?:NT)?\$/i,'$1');
+  return /^-?\d+(\.\d+)?$/.test(s)?Number(s):NaN;
+}
+function cupBuyoutParseBill(rows){
+  const H=CUP_BUYOUT_HEADERS, keys=Object.keys(H), problems=[], warnings=[];
+  const out={ ok:false, problems, warnings, headerRow:null, billNo:null, rows:[], bySku:{}, skus:[], skuCount:0, pos:[], poCount:0, qty:0, taxed:0, untaxed:0, tax:0 };
+  const A=Array.isArray(rows)?rows:[];
+  // ── 標題列：前 10 列裡 8 個欄名都找得到的第一列 ──
+  let hi=-1, col=null, bestMiss=null;
+  for(let i=0;i<Math.min(A.length,CUP_BUYOUT_HEADER_SCAN);i++){
+    const r=Array.isArray(A[i])?A[i].map(cupBuyoutHdrNorm):[];
+    const c={}; keys.forEach(k=>{ const j=r.indexOf(cupBuyoutHdrNorm(H[k])); if(j>=0) c[k]=j; });
+    const miss=keys.filter(k=>!(k in c));
+    if(!miss.length){ hi=i; col=c; break; }
+    if(miss.length<keys.length && (!bestMiss||miss.length<bestMiss.length)) bestMiss=miss;
+  }
+  if(hi<0){
+    problems.push({ row:null, col:null, code:'header', msg: bestMiss ? '標題列缺欄位：'+bestMiss.map(k=>H[k]).join('、') : '前 '+CUP_BUYOUT_HEADER_SCAN+' 列找不到標題列（'+keys.map(k=>H[k]).join('、')+'）' });
+    return out;
+  }
+  out.headerRow=hi+1;
+  const bills=new Set(), pos=new Set();
+  let cents=0;
+  for(let i=hi+1;i<A.length;i++){
+    const r=Array.isArray(A[i])?A[i]:[], rowNo=i+1;
+    const cell=k=>r[col[k]];
+    if(keys.every(k=>String(cell(k)==null?'':cell(k)).trim()==='')) continue;   // 整列空白：跳過
+    const bad=[];
+    const id={}; ['billNo','po','sku'].forEach(k=>{ id[k]=cupBuyoutId(cell(k)); if(!id[k]) bad.push({ row:rowNo, col:H[k], code:'blank', msg:'第 '+rowNo+' 列「'+H[k]+'」空白' }); });
+    const name=String(cell('name')==null?'':cell('name')).trim();
+    const n={};
+    ['unit','inQty','adjQty','qty'].forEach(k=>{
+      const v=cupBuyoutNum(cell(k));
+      if(v===null){ bad.push({ row:rowNo, col:H[k], code:'blank', msg:'第 '+rowNo+' 列「'+H[k]+'」空白' }); return; }
+      if(isNaN(v)){ bad.push({ row:rowNo, col:H[k], code:'nan', msg:'第 '+rowNo+' 列「'+H[k]+'」不是數字：'+String(cell(k)) }); return; }
+      if(k==='unit'){ if(v<0) bad.push({ row:rowNo, col:H[k], code:'negPrice', msg:'第 '+rowNo+' 列單價是負的：'+v }); }
+      else if(!Number.isInteger(v)){ bad.push({ row:rowNo, col:H[k], code:'notInt', msg:'第 '+rowNo+' 列「'+H[k]+'」不是整數：'+v }); return; }
+      n[k]=v;
+    });
+    if(!bad.length && n.qty!==n.inQty+n.adjQty) bad.push({ row:rowNo, col:H.qty, code:'sumMismatch', msg:'第 '+rowNo+' 列 Total Qty（'+n.qty+'）≠ Inbound Qty（'+n.inQty+'）＋ Adjust Qty（'+n.adjQty+'）' });
+    if(bad.length){ problems.push(...bad); continue; }
+    if(!name) warnings.push({ row:rowNo, col:H.name, code:'noName', msg:'第 '+rowNo+' 列品名空白' });
+    bills.add(id.billNo); pos.add(id.po);
+    const lineCents=Math.round(n.unit*100)*n.qty;
+    cents+=lineCents;
+    out.rows.push({ row:rowNo, billNo:id.billNo, po:id.po, sku:id.sku, name, unit:n.unit, inQty:n.inQty, adjQty:n.adjQty, qty:n.qty });
+    const s=out.bySku[id.sku]||(out.bySku[id.sku]={ name:'', qty:0, taxed:0, units:[], pos:[], rows:0, _c:0 });
+    if(!s.name&&name) s.name=name;
+    s.qty+=n.qty; s._c+=lineCents; s.rows++;
+    if(!s.units.includes(n.unit)) s.units.push(n.unit);
+    if(!s.pos.includes(id.po)) s.pos.push(id.po);
+  }
+  Object.keys(out.bySku).forEach(k=>{ const s=out.bySku[k]; s.taxed=s._c/100; delete s._c; s.pos.sort();
+    if(s.units.length>1) warnings.push({ row:null, col:H.unit, code:'multiPrice', msg:'SKU '+k+' 有不同的含稅單價：'+s.units.join('、') }); });
+  if(bills.size>1) problems.push({ row:null, col:H.billNo, code:'multiBill', msg:'一份檔有不只一個帳單號碼（Grouping No.）：'+[...bills].sort().join('、') });
+  else if(bills.size===1) out.billNo=[...bills][0];
+  if(!out.rows.length && !problems.length) problems.push({ row:null, col:null, code:'empty', msg:'標題列之後沒有資料列' });
+  out.skus=Object.keys(out.bySku).sort(); out.skuCount=out.skus.length;
+  out.pos=[...pos].sort(); out.poCount=out.pos.length;
+  out.qty=out.rows.reduce((t,r)=>t+r.qty,0);
+  out.taxed=cents/100;
+  out.untaxed=Math.round(cents/Math.round(CUP_BUYOUT_VAT*100));   // 整張合計後再除（分 ÷ 105；1.05*100 在浮點是 105.00000000000001，先取整）
+  out.tax=Math.round((out.taxed-out.untaxed)*100)/100;
+  out.ok=!problems.length;
+  return out;
+}
+/* ═══ CUP-BUYOUT-PURE-END ═══ */
+
 // 酷澎「買斷」準備中說明頁（2026-11-19）。🔴 只是空殼：買斷【不是】酷澎通路清單的一員（不在 CUP_OVERLAP_SHOPS 等任何清單），
 //   這裡不開訂閱、不讀寫任何資料 key、不進同步／KPI 帶入／健檢／工作日誌／總表合計。唯一寫的是 ec_profitView（停留位置，跟其他分頁同一支 _saveProfitView）。
 //   之後真的做買斷淨利表時，把 setCoupangShop 開頭的攔截與這支函式整個拿掉即可，不必沿用這裡的任何東西。

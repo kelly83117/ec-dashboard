@@ -1960,6 +1960,48 @@ try {
       e => console.error('[friday_recon] 訂閱失敗：', e)));   // 開站加速第二包：延後（內容不變）
   } catch (e) { console.error('[friday_recon] 訂閱失敗：', e); }
 
+  // ============== 酷澎買斷 app/coupang_buyout（2026-12-03 塊 1：只建物件，還沒有任何呼叫端、不訂閱） ==============
+  //   結構：{ schema:1, bills:{ 'YYYY-MM'(帳單編制日年月):{ billNo, billDate, rows, bySku, poCount, skuCount, qty, taxed, untaxed, tax, deduct, file, at, by } },
+  //           map:{ 酷澎 Sku No.:{ origin, name, by, at } } }（對照表併在同一份）。解析是 profit.js 的 cupBuyoutParseBill（CUP-BUYOUT-PURE）。
+  //   寫入只有 writePaths（共用 kpiWriteTo：文件不存在時 merge:true 建空文件再寫；['bills',月] 整塊覆蓋＝同帳月重傳冪等）。
+  //   跟其他對帳物件不同：寫完【在物件裡】getDocFromServer 讀回、逐 pair 比對——一致回 { ok:true }；不一致回 { ok:false, why:'readback', bad:[路徑] }；
+  //   讀回失敗回 { ok:false, why:'readback-error', error }；寫入本身丟錯照樣 throw。被唯讀 / 本機防護 no-op 時回 undefined → 呼叫端一律 r && r.ok。
+  //   ⚠ 讀取名稱只能叫 getDoc / subscribe。⚠ 新增這顆後本機防護物件數 35 → 36、寫入方法 55 → 56（見 CLAUDE.md）。
+  const cupBuyoutRef = doc(db, 'app', 'coupang_buyout');
+  // 讀回比對：got＝伺服器讀回的值、want＝寫入的值。任何深度的 TS 只要求有值、DELETE 要求不存在（同 kpiVal 會遞迴展開物件）；
+  //   物件比 key 集合（want 裡是 DELETE 的 key 不算）；陣列逐項；其他用 ===。
+  const cupBuyoutSame = (got, want) => {
+    if (want === KPI_TS) return got != null;
+    if (want === KPI_DELETE) return got === undefined;
+    if (Array.isArray(want)) return Array.isArray(got) && got.length === want.length && want.every((w, i) => cupBuyoutSame(got[i], w));
+    if (want && typeof want === 'object') {
+      if (!got || typeof got !== 'object' || Array.isArray(got)) return false;
+      const wk = Object.keys(want).filter(k => want[k] !== KPI_DELETE);
+      if (Object.keys(got).length !== wk.length) return false;
+      return Object.keys(want).every(k => cupBuyoutSame(got[k], want[k]));
+    }
+    return got === want;
+  };
+  window.__cloudCoupangBuyout = {
+    TS: KPI_TS,
+    DELETE: KPI_DELETE,
+    getDoc: (src) => src === 'server' ? getDocFromServer(cupBuyoutRef) : getDoc(cupBuyoutRef),
+    subscribe: (cb, onErr) => onSnapshot(cupBuyoutRef, snap => cb(snap.exists() ? (snap.data() || {}) : {}), onErr),
+    writePaths: async (pairs) => {
+      await kpiWriteTo(cupBuyoutRef, pairs);
+      let data;
+      try { const snap = await getDocFromServer(cupBuyoutRef); data = snap.exists() ? (snap.data() || {}) : {}; }
+      catch (e) { return { ok: false, why: 'readback-error', error: String((e && e.message) || e) }; }
+      const bad = [];
+      (pairs || []).forEach(([segs, v]) => {
+        let cur = data;
+        for (const s of segs) { cur = (cur != null && typeof cur === 'object') ? cur[s] : undefined; }
+        if (!cupBuyoutSame(cur, v)) bad.push(segs.join('.'));
+      });
+      return bad.length ? { ok: false, why: 'readback', bad } : { ok: true };
+    },
+  };
+
   // ============== 商品調整 app/growth_{通路}（#436 第 ③ 塊；從 app/profit 的 ec_notes|{通路}_growth 搬出） ==============
   //   結構：{ items:{ 品號:{adjustments:[…]} }, migratedAt:數字, migratedBy, legacySeen:{ 品號:指紋 } }。
   //   文件只由搬家腳本建立；沒有 migratedAt 就不算搬完，讀寫都照舊走 app/profit（切換判斷見上方 __growthRoute）。
