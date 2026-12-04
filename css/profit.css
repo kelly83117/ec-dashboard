@@ -2586,3 +2586,34 @@ td .km-cmp,.km-sub .km-cmp{display:inline;margin:0;}
   .km-mix{flex-direction:column;align-items:stretch;}
   .km-mix-pie{align-self:center;}
 }
+/* 酷澎商城「新品試算」子分頁（2026-12-04，Inna；只試算不存）。前綴 cup-np-；顏色走 :root 變數，不碰 --bg。 */
+:root{--cup-np-max-w:880px;--cup-np-in-h:40px;--cup-np-kv-fs:28px;--cup-np-ok:var(--success);--cup-np-warn:var(--warn);--cup-np-neg:var(--danger);--cup-np-accent:#0ea5e9;--cup-np-card-bg:var(--surface);}
+.cup-np{max-width:var(--cup-np-max-w);font-size:13px;color:var(--text);}
+.cup-np-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;}
+.cup-np-title{font-size:15px;font-weight:800;}
+.cup-np-nosave{padding:2px 10px;border-radius:10px;background:var(--info-soft);color:var(--info);font-size:12px;font-weight:700;}
+.cup-np-inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px;}
+.cup-np-f{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.cup-np-lbl{font-size:12px;font-weight:700;color:var(--text-muted);}
+.cup-np-in{width:100%;box-sizing:border-box;height:var(--cup-np-in-h);padding:0 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-size:15px;font-weight:700;font-family:inherit;font-variant-numeric:tabular-nums;text-align:right;}
+.cup-np-in-txt{text-align:left;}
+.cup-np-in:focus{outline:none;border-color:var(--cup-np-accent);}
+.cup-np-hint{min-height:16px;font-size:11px;line-height:1.5;}
+.cup-np-ok{color:var(--cup-np-ok);font-weight:600;}
+.cup-np-warn{color:var(--cup-np-warn);font-weight:600;}
+.cup-np-muted{color:var(--text-muted);}
+.cup-np-shopee{color:var(--text);font-weight:600;margin-right:6px;}
+.cup-np-mini{margin-left:6px;padding:1px 10px;border:1px solid var(--cup-np-accent);border-radius:6px;background:var(--surface);color:var(--cup-np-accent);font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;}
+.cup-np-mini:hover{background:var(--info-soft);}
+.cup-np-result{padding:14px 16px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--cup-np-card-bg);margin-bottom:10px;}
+.cup-np-big{display:flex;gap:40px;flex-wrap:wrap;}
+.cup-np-kl{font-size:12px;font-weight:700;color:var(--text-muted);}
+.cup-np-kv{font-size:var(--cup-np-kv-fs);font-weight:800;color:var(--cup-np-ok);font-variant-numeric:tabular-nums;line-height:1.2;}
+.cup-np-kv.cup-np-neg{color:var(--cup-np-neg);}
+.cup-np-line{margin-top:8px;font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums;}
+.cup-np-why{font-size:14px;color:var(--text-muted);font-weight:600;}
+.cup-np-sug{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:10px 16px;border:1px dashed var(--border);border-radius:var(--radius-sm);margin-bottom:10px;}
+.cup-np-sug-t{font-size:12px;font-weight:700;color:var(--text-muted);}
+.cup-np-sug-v{font-size:20px;color:var(--text);font-variant-numeric:tabular-nums;}
+.cup-np-why-s{font-size:12px;color:var(--text-muted);}
+.cup-np-foot{font-size:11px;color:var(--text-muted);line-height:1.6;}

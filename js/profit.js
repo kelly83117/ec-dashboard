@@ -32833,7 +32833,7 @@ function cupOvBuildCharts(m, perShop, allMonths){
 }
 /* ═══════════════ 酷澎 PR-3 介面對齊（比照 MO+ momoRenderShop）：子分頁殼 + 總表 + 訂單明細（上傳）═══════════════ */
 const _cupSub={};   // shop → 'profit'|'upload'|'sync'
-const CUP_SUBTABS=[['總表','profit'],['訂單明細','upload'],['商品同步','sync']];   // 商品同步＝PR-3b 佔位（需 price_inventory 提供上架/庫存）
+const CUP_SUBTABS=[['總表','profit'],['訂單明細','upload'],['商品同步','sync'],['新品試算','newprod']];   // 商品同步＝PR-3b 佔位（需 price_inventory 提供上架/庫存）；新品試算＝2026-12-04（Inna，只試算不存，cupNP*）
 function cupRenderShop(shop){
   const el=document.getElementById('coupang-content-'+shop); if(!el) return;
   _cupShop=shop;   // generateCoupang 靠此得知目前賣場
@@ -32857,9 +32857,200 @@ function cupRenderSub(shop){
   const sub=_cupSub[shop]||'profit';
   if(sub==='upload'){ c.innerHTML=cupRenderUploadTab(shop); return; }
   if(sub==='sync'){ c.innerHTML=cupRenderProductsTab(shop); cupRenderProductsPreview(shop); return; }
+  if(sub==='newprod'){ cupNPRender(shop); return; }
   c.innerHTML=cupProfitTabHTML(shop);
   cupRenderProfitBody(shop);
 }
+// ── 新品試算（2026-12-04，Inna；子分頁 newprod）──
+//   🔴 只試算、不存：不寫 Firestore、不用 Store.set、不寫 localStorage、不接補成本。handler 不進 __RO_WRITE_RE（唯讀帳號也能用）。
+//   算式一律用 CUP-PC-PURE 的 cupPCCalc（純利率＝淨利÷扣券後營收＝商品彈窗、總表 r.netRate 同一個定義），每件固定額＝每單 $2（一件一單）。
+//   輸入只存在 _cupNP[shop]（記憶體）：整頁重畫時從這裡畫回原值；打字時只更新結果區，不重畫輸入框。
+//   讀：共用成本表 momoLoadCostByOrigin（唯讀；沒跟雲端對上前顯示「成本表載入中…」）、訂價表 data/pricing.json（靜態檔，0 Firestore）＋本機自訂列 ec.d2.pricing.custom.*（唯讀）。
+// ─── harness 抽取標記：CUP-NP-PURE-BEGIN
+const CUP_NP_PRICING_DATE='2026-07-30';   // data/pricing.json 最後一次匯入（git log）；之後沒更新
+const CUP_NP_SHEET_LABEL={ '生活好麻吉':'好麻吉', '玩樂盒子':'玩樂', '森之旅':'森之旅', '維克生活館':'維克' };
+const CUP_NP_SHEET_OF_SHOP={ '麻吉':'生活好麻吉', '露營館':'玩樂盒子' };   // 酷澎商城 → 同一家的蝦皮訂價表分頁（先找這張，沒有才找其他家）
+function cupNPFixed(){ return Number(COUPANG_FEE_RATES.invoicePerOrder)||0; }   // 每件固定額＝每單 $2（一件一單）
+// 輸入字串 → 數字；空白、不是數字、不是有限數 ⇒ null（去掉千分位逗號與前後空白）
+function cupNPNum(raw){ const s=String(raw==null?'':raw).replace(/,/g,'').trim(); if(s==='') return null; const n=Number(s); return isFinite(n)?n:null; }
+// 反推建議售價（含稅、整數元）：用 cupPCCalc 正算校正，保證 售價 P 的純利率 ≥ target，而且 P−1 元的純利率 < target（或 P−1 已不大於賣家券）。
+//   回 {price, rate} 或 {why:'cost'|'coupon'|'target'|'target-high'}。
+function cupNPSuggestPrice(cost, coupon, target, feeRate, fixed){
+  const c=Number(cost), cp=(coupon==null?0:Number(coupon)), t=Number(target), f=Number(feeRate), fx=Number(fixed)||0;
+  if(!(isFinite(c)&&c>0)) return { why:'cost' };
+  if(!(isFinite(cp)&&cp>=0)) return { why:'coupon' };
+  if(!(isFinite(t)&&t>=0)) return { why:'target' };
+  const d=1-f-cupVatOf(1)-t; if(!(d>1e-9)) return { why:'target-high' };
+  const rateAt=P=>{ const r=cupPCCalc({cost:c,price:P,coupon:cp},f,fx); return (r&&r.rate!=null)?r.rate:null; };
+  const ok=P=>{ const r=rateAt(P); return r!=null&&r>=t; };
+  let P=Math.ceil((c+fx)/d+cp); if(!(P>cp)) P=Math.floor(cp)+1;
+  let guard=0; while(!ok(P)&&guard<1000){ P++; guard++; }
+  if(!ok(P)) return { why:'target-high' };
+  guard=0; while(P-1>cp&&ok(P-1)&&guard<1000){ P--; guard++; }
+  return { price:P, rate:rateAt(P) };
+}
+// 一次算完畫面要的東西（純函式）：v＝{cost,price,coupon,targetPct} 都是數字或 null。回 {calc, calcWhy, sug, feeRate, fixed, target}
+function cupNPEval(v){
+  const feeRate=cupPCFeeRate(), fixed=cupNPFixed(), cost=v.cost, cp=(v.coupon==null?0:v.coupon), price=v.price, tp=v.targetPct;
+  let calcWhy='', calc=null;
+  if(cost==null) calcWhy='cost-empty'; else if(!(cost>0)) calcWhy='cost-zero';
+  else if(cp<0) calcWhy='coupon-neg';
+  else if(price==null) calcWhy='price-empty'; else if(!(price>0)) calcWhy='price-zero'; else if(!(price>cp)) calcWhy='price-coupon';
+  if(!calcWhy){ calc=cupPCCalc({cost,price,coupon:cp},feeRate,fixed); if(!calc||calc.rate==null||!isFinite(calc.rate)){ calc=null; calcWhy='price-coupon'; } }
+  let sug=null, target=null;
+  if(tp==null) sug={ why:'target-empty' };
+  else if(!(tp>=0&&tp<100)) sug={ why:'target' };
+  else { target=tp/100;
+    if(cost==null) sug={ why:'cost-empty' }; else if(!(cost>0)) sug={ why:'cost-zero' }; else if(cp<0) sug={ why:'coupon-neg' };
+    else sug=cupNPSuggestPrice(cost,cp,target,feeRate,fixed); }
+  return { calc, calcWhy, sug, feeRate, fixed, target };
+}
+function cupNPWhyText(code, feeRate){
+  const cap=(1-(feeRate==null?0.145:feeRate)-cupVatOf(1))*100;
+  return ({ 'cost-empty':'填成本才算得出來', 'cost-zero':'成本要大於 0 才算得出來', cost:'成本要大於 0 才算得出來',
+    'coupon-neg':'賣家券不能是負的', coupon:'賣家券不能是負的',
+    'price-empty':'填售價才算得出來', 'price-zero':'售價要大於 0 才算得出來', 'price-coupon':'售價要大於賣家券才算得出來',
+    'target-empty':'填目標純利率才算得出建議售價', target:'目標純利率請填 0～99 的數字',
+    'target-high':'目標太高：平台費 '+((feeRate==null?0.145:feeRate)*100).toFixed(1).replace(/\.0$/,'')+'% 和營業稅約 4.8% 先扣掉，純利率最高只能接近 '+cap.toFixed(1)+'%' })[code]||'';
+}
+// 平台費說明字：「14.5%＋每單 $2」
+function cupNPFeeLabel(feeRate, fixed){ return (feeRate*100).toFixed(2).replace(/\.?0+$/,'')+'%＋每單 $'+(Math.round(fixed*100)/100); }
+// 訂價表查蝦皮售價（純函式）：data＝{分頁:[列]}（pricing.json）；custom＝{分頁:[本機自訂列]}；origin＝原廠編號；prefSheet＝同一家的分頁。
+//   比對 品項條碼（去空白、不分大小寫）；單品售價要 >0。順序：同一家（自訂列 → 匯入列）→ 其他家（同樣順序，依 CUP_NP_SHEET_LABEL）。
+//   回 {state:'none'|'hit'|'miss', hit:{price, sheet, label, src:'json'|'custom', date}}；date＝匯入列用 CUP_NP_PRICING_DATE，自訂列取 __id 'cpy_<時間>' 的日期，取不到 null。
+function cupNPPricingLookup(data, custom, origin, prefSheet){
+  const o=String(origin==null?'':origin).trim().toUpperCase(); if(!o) return { state:'none' };
+  const sheets=Object.keys(CUP_NP_SHEET_LABEL), order=[prefSheet].concat(sheets.filter(s=>s!==prefSheet)).filter(s=>s&&CUP_NP_SHEET_LABEL[s]);
+  const dateOf=r=>{ const m=String((r&&r.__id)||'').match(/^cpy_(\d{12,14})$/); if(!m) return null; const d=new Date(+m[1]); if(isNaN(d.getTime())) return null;
+    const tw=new Date(d.getTime()+8*3600000); return tw.getUTCFullYear()+'-'+String(tw.getUTCMonth()+1).padStart(2,'0')+'-'+String(tw.getUTCDate()).padStart(2,'0'); };
+  const find=(rows,src,sheet)=>{ for(const r of (rows||[])){ if(!r) continue; if(src==='json'&&r.__custom) continue;
+      if(String(r['品項條碼']==null?'':r['品項條碼']).trim().toUpperCase()!==o) continue;
+      const p=Number(r['單品售價']); if(!(isFinite(p)&&p>0)) continue;
+      return { price:p, sheet, label:CUP_NP_SHEET_LABEL[sheet], src, date:src==='json'?CUP_NP_PRICING_DATE:dateOf(r) }; } return null; };
+  for(const s of order){ const h=find((custom||{})[s],'custom',s)||find((data||{})[s],'json',s); if(h) return { state:'hit', hit:h }; }
+  return { state:'miss' };
+}
+// ─── harness 抽取標記：CUP-NP-PURE-END
+const _cupNP={};   // shop → {origin,cost,price,coupon,target（原始字串）, costSrc:''|'auto'|'manual', costPending}
+let _cupNPPricing={ state:'idle', data:null, p:null };   // data/pricing.json（只抓一次；不碰 window.__pricingData）
+function _cupNPState(shop){ return _cupNP[shop]||(_cupNP[shop]={ origin:'', cost:'', price:'', coupon:'', target:'25', costSrc:'', costPending:false }); }
+function _cupNPEsc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function _cupNPMounted(shop){ return !!document.getElementById('cup-np-result-'+shop); }
+function _cupNPPricingEnsure(){
+  if(_cupNPPricing.state==='ok'||_cupNPPricing.state==='loading') return _cupNPPricing.p;
+  if(window.__pricingData&&typeof window.__pricingData==='object'){ _cupNPPricing={ state:'ok', data:window.__pricingData, p:Promise.resolve() }; return _cupNPPricing.p; }
+  const ver=((document.querySelector('meta[name="app-version"]')||{}).content)||'';
+  _cupNPPricing.state='loading';
+  _cupNPPricing.p=fetch('data/pricing.json?v='+encodeURIComponent(ver)).then(r=>{ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); })
+    .then(d=>{ _cupNPPricing.data=d; _cupNPPricing.state='ok'; }, e=>{ console.warn('[酷澎新品試算] 訂價表讀取失敗',e); _cupNPPricing.state='failed'; })
+    .then(()=>{ Object.keys(_cupNP).forEach(s=>{ if(_cupNPMounted(s)) cupNPRefresh(s); }); });
+  return _cupNPPricing.p;
+}
+function _cupNPCustomRows(){   // 本機自訂列（唯讀；ec.d2.pricing.* 是只存本機的前綴）
+  const out={}; Object.keys(CUP_NP_SHEET_LABEL).forEach(s=>{ let v=null; try{ v=Store.get('ec.d2.pricing.custom.'+s, []); }catch(e){ v=null; } out[s]=Array.isArray(v)?v:[]; }); return out;
+}
+// 原廠編號 → 成本表（唯讀）。回 {state:'none'|'loading'|'hit'|'miss', cost}
+function _cupNPCostLookup(shop){
+  const S=_cupNPState(shop), o=String(S.origin||'').trim(); if(!o) return { state:'none' };
+  let ready=false; try{ ready=momoCostMatchesCloud(); }catch(e){ ready=false; }
+  if(!ready) return { state:'loading' };
+  let map={}; try{ map=momoLoadCostByOrigin()||{}; }catch(e){ map={}; }
+  const v=(map[o]!=null)?map[o]:map[o.toUpperCase()], c=Number(v);
+  return (v!=null&&isFinite(c)&&c>0)?{ state:'hit', cost:c }:{ state:'miss' };
+}
+// 依原廠編號填成本：只在換原廠編號、或成本表剛載好時做。使用者手動改過的成本不蓋。
+function _cupNPApplyOriginCost(shop){
+  const S=_cupNPState(shop), L=_cupNPCostLookup(shop), el=document.getElementById('cup-np-cost-'+shop);
+  if(L.state==='loading'){ if(!S.costPending){ S.costPending=true;
+      try{ momoCostEnsureCloud().then(()=>{ const T=_cupNPState(shop); if(!T.costPending) return; T.costPending=false; if(_cupNPCostLookup(shop).state!=='loading') _cupNPApplyOriginCost(shop); else if(_cupNPMounted(shop)) cupNPRefresh(shop); }).catch(e=>{ console.warn('[酷澎新品試算] 成本表載入失敗',e); }); }catch(e){} }
+    return; }
+  S.costPending=false;
+  if(S.costSrc==='manual') return;
+  if(L.state==='hit'){ S.cost=String(L.cost); S.costSrc='auto'; }
+  else if(S.costSrc==='auto'){ S.cost=''; S.costSrc=''; }   // 原本是自動帶的、新的原廠編號查不到 ⇒ 清掉，免得留著別的商品的成本
+  if(el) el.value=S.cost;
+}
+function cupNPRender(shop){
+  const c=document.getElementById('cup-sub-content-'+shop); if(!c) return;
+  const S=_cupNPState(shop), e=_cupNPEsc, q="'"+e(shop)+"'";
+  const f=(k,label,ph,mode,extra)=>`<label class="cup-np-f"><span class="cup-np-lbl">${label}</span>
+      <input id="cup-np-${k}-${e(shop)}" class="cup-np-in${k==='origin'?' cup-np-in-txt':''}" type="text" inputmode="${mode}" autocomplete="off" value="${e(S[k])}" placeholder="${e(ph)}" oninput="${k==='origin'?'cupNPOrigin':'cupNPInput'}(${q}${k==='origin'?'':",'"+k+"'"},this.value)">
+      ${extra||''}</label>`;
+  c.innerHTML=`<div class="cup-np">
+    <div class="cup-np-head"><span class="cup-np-title">新品訂價試算・${e(cupShopDisplay(shop))}</span><span class="cup-np-nosave">只試算、不會存檔</span></div>
+    <div class="cup-np-inputs">
+      ${f('origin','原廠編號（選填）','例：H373-01','text',`<span class="cup-np-hint" id="cup-np-costhint-${e(shop)}"></span>`)}
+      ${f('cost','成本／件','','decimal','')}
+      ${f('price','售價（含稅）','','decimal',`<span class="cup-np-hint" id="cup-np-shopee-${e(shop)}"></span>`)}
+      ${f('coupon','賣家券／件（選填）','0','decimal','')}
+      ${f('target','目標純利率 %','25','decimal','')}
+    </div>
+    <div class="cup-np-result" id="cup-np-result-${e(shop)}"></div>
+    <div class="cup-np-sug" id="cup-np-sug-${e(shop)}"></div>
+    <div class="cup-np-foot">平台費＝扣券後營收 × 14.5%（成交 5.5%＋金流 2%＋免運 7%）＋每單 $2 發票費（以一件一單計）；營業稅＝扣券後營收 × 5/105；純利率＝淨利 ÷ 扣券後營收，跟商品彈窗、總表的淨利率同一個算法。</div>
+  </div>`;
+  if(S.origin&&!S.cost&&S.costSrc!=='manual') _cupNPApplyOriginCost(shop);   // 原廠編號有填、成本還空著（例如上次成本表還沒載好）⇒ 再查一次
+  _cupNPPricingEnsure();
+  cupNPRefresh(shop);
+}
+// 只更新提示與結果區（不動輸入框）
+function cupNPRefresh(shop){
+  const S=_cupNPState(shop), e=_cupNPEsc, q="'"+e(shop)+"'", $=id=>document.getElementById(id+'-'+shop);
+  const res=$('cup-np-result'); if(!res) return;
+  const M=_cupPCMoney, P=_cupPCPct;
+  // 成本提示
+  const ch=$('cup-np-costhint'), L=_cupNPCostLookup(shop);
+  if(ch){ let h='';
+    if(L.state==='loading') h='<span class="cup-np-muted">成本表載入中…</span>';
+    else if(L.state==='hit') h=(S.costSrc==='manual'&&cupNPNum(S.cost)!==L.cost)?`<span class="cup-np-warn">成本表是 ${M(L.cost)}（目前用你手填的成本）</span>`:`<span class="cup-np-ok">成本表：${M(L.cost)}${S.costSrc==='auto'?'（已帶入）':''}</span>`;
+    else if(L.state==='miss') h='<span class="cup-np-warn">成本表沒有這個原廠編號，請手填成本</span>';
+    ch.innerHTML=h; }
+  // 蝦皮售價（訂價表）
+  const sp=$('cup-np-shopee');
+  if(sp){ let h=''; const o=String(S.origin||'').trim();
+    if(o){
+      if(_cupNPPricing.state==='ok'){ const R=cupNPPricingLookup(_cupNPPricing.data, _cupNPCustomRows(), o, CUP_NP_SHEET_OF_SHOP[shop]);
+        if(R.state==='hit'){ const H=R.hit, src=H.src==='json'?('訂價表 '+H.date):('訂價表本機自訂列'+(H.date?' '+H.date:''));
+          h=`<span class="cup-np-shopee">蝦皮 ${M(H.price).replace(/\.00$/,'')}（${e(H.label)}・${e(src)}）</span><button type="button" class="cup-np-mini" onclick="cupNPApplyPrice(${q},${H.price})">帶入</button>`; }
+        else h='<span class="cup-np-muted">訂價表沒有這個原廠編號（訂價表 7/30 後未更新）</span>'; }
+      else if(_cupNPPricing.state==='failed') h='<span class="cup-np-warn">訂價表讀取失敗，看不到蝦皮售價</span>';
+      else h='<span class="cup-np-muted">訂價表載入中…</span>'; }
+    sp.innerHTML=h; }
+  // 結果
+  const V={ cost:cupNPNum(S.cost), price:cupNPNum(S.price), coupon:cupNPNum(S.coupon), targetPct:cupNPNum(S.target) };
+  const R=cupNPEval(V), c=R.calc;
+  if(c){ const neg=c.net<0;
+    res.innerHTML=`<div class="cup-np-big"><div class="cup-np-kpi"><div class="cup-np-kl">每件賺</div><div class="cup-np-kv${neg?' cup-np-neg':''}" id="cup-np-net-${e(shop)}">${M(c.net)}</div></div>
+        <div class="cup-np-kpi"><div class="cup-np-kl" title="淨利 ÷ 扣券後營收（跟商品彈窗、總表的淨利率同一個算法）">純利率</div><div class="cup-np-kv${neg?' cup-np-neg':''}" id="cup-np-rate-${e(shop)}">${P(c.rate)}</div></div></div>
+      <div class="cup-np-line" id="cup-np-line-${e(shop)}">扣券後營收 ${M(c.n)}｜平台費 ${M(c.fee)}（${e(cupNPFeeLabel(R.feeRate,R.fixed))}）｜營業稅 ${M(c.tax)}｜成本 ${M(c.cost)}</div>`; }
+  else res.innerHTML=`<div class="cup-np-why" id="cup-np-why-${e(shop)}">${e(cupNPWhyText(R.calcWhy,R.feeRate))}</div>`;
+  const sg=$('cup-np-sug');
+  if(sg){ const G=R.sug;
+    if(G&&G.price!=null) sg.innerHTML=`<span class="cup-np-sug-t">要達到目標純利率 ${e(P(R.target))}，建議售價</span><b class="cup-np-sug-v" id="cup-np-sugv-${e(shop)}">$${G.price.toLocaleString('en-US')}</b><span class="cup-np-muted">（這個價格純利率 ${e(P(G.rate))}；少 1 元就不到目標）</span><button type="button" class="cup-np-mini" onclick="cupNPApplyPrice(${q},${G.price})">帶入</button>`;
+    else sg.innerHTML=`<span class="cup-np-sug-t">建議售價</span><span class="cup-np-why-s" id="cup-np-sugwhy-${e(shop)}">${e(cupNPWhyText(G&&G.why,R.feeRate))}</span>`; }
+}
+function cupNPInput(shop, key, val){
+  if(['cost','price','coupon','target'].indexOf(key)<0) return;
+  const S=_cupNPState(shop); S[key]=String(val==null?'':val);
+  if(key==='cost') S.costSrc=(S.cost.trim()==='')?'':'manual';
+  cupNPRefresh(shop);
+}
+function cupNPOrigin(shop, val){
+  const S=_cupNPState(shop); S.origin=String(val==null?'':val);
+  _cupNPApplyOriginCost(shop);
+  cupNPRefresh(shop);
+}
+// 帶入售價（建議售價或蝦皮訂價表售價）：只改售價欄與記憶體，不存
+function cupNPApplyPrice(shop, price){
+  const p=Number(price); if(!(isFinite(p)&&p>0)) return;
+  const S=_cupNPState(shop); S.price=String(p);
+  const el=document.getElementById('cup-np-price-'+shop); if(el) el.value=S.price;
+  cupNPRefresh(shop);
+}
+// Console 只讀：目前的試算狀態（驗收用；不以 __cloud 開頭、不寫任何東西）
+window.__cupNPState=function(shop){ const s=shop||_cupShop; const S=_cupNP[s]; if(!S) return null;
+  const V={ cost:cupNPNum(S.cost), price:cupNPNum(S.price), coupon:cupNPNum(S.coupon), targetPct:cupNPNum(S.target) };
+  return { shop:s, input:Object.assign({},S), eval:cupNPEval(V), costLookup:_cupNPCostLookup(s), pricing:_cupNPPricing.state }; };
 // 總表分頁 HTML 殼（期別下拉動態 + KPI 卡 + 費率規則說明 + 欄位/階層 + 缺成本 chip + 退貨橫幅 + 表格容器）
 function cupProfitTabHTML(shop){
   const months=cupAvailableMonths(shop);
@@ -37104,6 +37295,7 @@ Object.assign(window, {
   toggleCupHiddenCol,resetCupHiddenCols,resetCupColOrder,openCupColPicker,
   cupPickRowDragStart,cupPickRowDragOver,cupPickRowDragEnter,cupPickRowDragLeave,cupPickRowDrop,cupPickRowDragEnd,
   cupSetSort,cupOnSearch,cupSetPageMode,cupTogglePage,cupPageNoteSync,onCupPageNoteChange,cupOpenAnalysis,cupCloseAnalysis,
+  cupNPInput,cupNPOrigin,cupNPApplyPrice,   // 酷澎新品試算（2026-12-04，只試算不存）
   cupOpenPageAnalysis,cupPgaTab,cupPgaInput,cupPgaSel,cupPgaSelAll,cupPgaBulkApply,cupPgaReset,cupPgaSave,cupPgaSaveConfirm,cupPgaOpenSpec,cupAnaTab,cupAnaCostSave,cupPCInput,cupPCReset,cupPCToOptlog,
   setShopViewMode,
   momoSetSub,momoSetPeriod,momoSetPeriodMonth,momoSetPeriodHalf,momoOnSearch,momoProfitSetSort,momoToggleDiscontinued,momoMoney,
