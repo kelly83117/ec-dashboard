@@ -24,6 +24,23 @@ const ALLOWED_NAMES = Object.freeze(PEOPLE.map(p => p.name));
 const PERSON_COLORS = Object.freeze(Object.fromEntries(PEOPLE.map(p => [p.name, p.color])));
 const PERSON_LIGHT = Object.freeze(Object.fromEntries(PEOPLE.map(p => [p.name, p.light])));   // 內層 light 已在 PEOPLE 凍結
 
+// LINE 通知文字裡的儀表板連結（指派任務、兩種任務完成通知共用）。2026-12 網址從 kelly83117.github.io 搬到 playbox-tw.github.io：
+//   正式站＝目前網頁所在的儀表板根目錄（origin＋pathname 的目錄，不帶 hash／query），搬家後自動變新網址；
+//   localhost（離線測試站）＝lsmigrate.js 的 LSMIG_NEW_URL（經 window 讀）；讀不到就照正式站的算法。
+//   純函式在 DASH-LINK-PURE-BEGIN/END（node 測試 scripts/daily-dash-link.test.cjs）。
+/* ═══ DASH-LINK-PURE-BEGIN ═══ */
+const _dashLinkPure = (loc, newUrl) => {
+  const h = String((loc && loc.hostname) || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if ((h === 'localhost' || h === '127.0.0.1' || h === '::1') && newUrl) return newUrl;
+  let p = String((loc && loc.pathname) || '/');
+  const last = p.slice(p.lastIndexOf('/') + 1);
+  if (last.includes('.')) p = p.slice(0, p.length - last.length);   // /ec-dashboard/index.html → /ec-dashboard/
+  else if (!p.endsWith('/')) p += '/';                               // /ec-dashboard → /ec-dashboard/
+  return String((loc && loc.origin) || '') + p;
+};
+/* ═══ DASH-LINK-PURE-END ═══ */
+const _dashboardLinkUrl = () => _dashLinkPure(location, window.LSMIG_NEW_URL || '');
+
 // 需求 3 塊 5-B：老闆任務的完成者。doneBy＝卡片主人姓名（舊資料只有這個）；doneByUser＝實際勾選的登入帳號 username。
 //   顯示：有 doneByUser → 轉成目前姓名（對不到顯示原字）；沒有 → 照舊顯示 doneBy。
 const _bossTaskDoneByName = (t) => {
@@ -1152,7 +1169,7 @@ Object.assign(App, {
           const fallbackMsg = '🔔 元創內部通知\n[老闆指派任務]\n' + text
             + '\n👤 指派給：' + assigneeVal
             + (dueVal ? '\n📅 截止：' + dueVal.replace(/-/g, '/') : '')
-            + '\n→ 前往儀表板查看 https://kelly83117.github.io/ec-dashboard/';
+            + '\n→ 前往儀表板查看 ' + _dashboardLinkUrl();
           this.pushLineNotify(recipients, fallbackMsg, { kind: 'assigned', task: newTask }).then(r => {
             if (r && r.skipped) { /* 未設定就靜默 */ }
             else if (r && r.ok) showToast('已通知 LINE', 'info');
@@ -1374,7 +1391,7 @@ Object.assign(App, {
           const msg = '✅ 任務完成通知\n' + (t.desc || '')
             + '\n👤 完成者：' + _bossTaskLineWho(myName || '未知', myUsername)
             + dueLine
-            + '\n→ 前往儀表板查看 https://kelly83117.github.io/ec-dashboard/';
+            + '\n→ 前往儀表板查看 ' + _dashboardLinkUrl();
           this.pushLineNotifyToBoss(msg).then(r => {
             if (r && r.ok) showToast('已通知老闆 LINE', 'info');
             else if (r && !r.skipped) console.warn('[line notify boss]', r);
@@ -1500,7 +1517,7 @@ Object.assign(App, {
               const msg = '✅ 任務完成通知\n' + (t.desc || '')
                 + '\n👤 完成者：' + _bossTaskLineWho(name, _me)
                 + dueLine
-                + '\n→ 前往儀表板查看 https://kelly83117.github.io/ec-dashboard/';
+                + '\n→ 前往儀表板查看 ' + _dashboardLinkUrl();
               this.pushLineNotifyToBoss(msg).then(r => {
                 if (r && r.ok) showToast('已通知老闆 LINE', 'info');
                 else if (r && !r.skipped) console.warn('[line notify boss]', r);

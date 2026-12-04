@@ -618,3 +618,4 @@ window.__lsMigrateState = function () {
   return { site: _lsmigSite(), hasData: s.hasData, toolsN: s.toolsN, pricingN: s.pricingN, counts: s.counts, badKeys: s.badKeys,
     optionalKeys: Object.keys(s.optional), sig: lsmigSig(s.required), exported: _lsmigReadJson(LSMIG_EXPORTED_KEY), laterDay: _lsmigReadJson(LSMIG_LATER_KEY) };
 };
+Object.assign(window, { LSMIG_NEW_URL });   // daily.js LINE 通知連結在 localhost 用它
