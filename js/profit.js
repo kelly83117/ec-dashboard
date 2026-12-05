@@ -24755,9 +24755,11 @@ function momoBatchSplitDrag(ev, shop){
 // 甲配／乙配：改售價時進價自動 = 售價 × 75%（含稅）。三處共用：批次維護「新增商品」、批次維護「編輯商品」、分析彈窗「定價與成本」。
 //   只套用甲乙配；MO+ 沒有進價；PChome 是供貨價÷0.75 回推售價（方向相反），都不走這個。
 const MOMO_SUPPLY_RATIO=0.75;
+function momoSupplySpFromPp(pp){ const v=Number(pp); return (isFinite(v)&&v>0)?Math.round(v/MOMO_SUPPLY_RATIO):null; }   // 反向：進價 ÷ 75%（進價無效 → null、不自動帶）
 function momoSupplyPpFromSp(sp){ const v=Number(sp); return (isFinite(v)&&v>0)?Math.round(v*MOMO_SUPPLY_RATIO):null; }   // 售價無效（空／0）→ null（不自動帶）
 const MOMO_SUPPLY_HINT='改售價時自動帶入 售價×'+Math.round(MOMO_SUPPLY_RATIO*100)+'%，可自行修改';
 const _momoAddPpOverride={}; // shop -> 進價是否被手動覆蓋（add 模式）
+const _momoEditSpOverride={}; // shop -> 售價是否被手動覆蓋（編輯模式；開表單／換商品時重設；改進價時不再自動帶售價）
 const _momoEditPpOverride={}; // shop -> 進價是否被手動覆蓋（編輯模式；開表單／換商品時重設）
 const _MOMO_INP='width:100%;padding:6px 10px;border:1px solid #e5e7eb;border-radius:7px;font-size:13px;outline:none;box-sizing:border-box';
 const _MOMO_LB='font-size:11px;color:#6b7280;font-weight:600';
@@ -24908,6 +24910,7 @@ function momoRenderBatchEditForm(shop){
   const p=momoLoadProducts(shop).find(x=>x.sku===_momoBatchSel[shop]);
   if(!p){ el.innerHTML=`<div style="font-size:13px;color:#9ca3af;padding:20px;text-align:center">← 從左側選一個商品來編輯</div>`; return; }
   if(momoIsMoPlus(shop)) return momoRenderMoPlusBatchEditForm(shop, p);   // MO+：無進價、成本靠原廠自動帶、售價來自商品主檔（甲乙走下方原路徑不變）
+  _momoEditSpOverride[shop]=false;
   _momoEditPpOverride[shop]=false;   // 開表單／換商品 → 進價「手動覆蓋」旗標重設（初次 render 不自動帶，既有進價維持原值）
   const _chTxt=h=>(h.changes&&h.changes.length)?h.changes.map(c=>c.field+' '+(c.from||'—')+'→'+(c.to||'—')).join('；'):'';
   const hist=(p.history&&p.history.length)? [...p.history].reverse().map(h=>{ const ch=_chTxt(h); return `
@@ -24929,7 +24932,7 @@ function momoRenderBatchEditForm(shop){
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:6px">
       <div><label style="${_MOMO_LB}">成本</label><input id="momo-edit-cost-${shop}" type="number" oninput="momoEditRecalc('${shop}')" value="${p.cost??''}" style="${_MOMO_INP}"></div>
       <div><label style="${_MOMO_LB}">進價(含稅)</label><input id="momo-edit-pp-${shop}" type="number" oninput="momoEditPpInput('${shop}')" value="${p.purchasePrice??''}" style="${_MOMO_INP}"><div id="momo-edit-ppnote-${shop}" style="font-size:11px;color:#64748b;margin-top:3px">${MOMO_SUPPLY_HINT}</div></div>
-      <div><label style="${_MOMO_LB}">售價(含稅)</label><input id="momo-edit-sp-${shop}" type="number" oninput="momoEditSpInput('${shop}')" value="${p.salePrice??''}" style="${_MOMO_INP}"></div>
+      <div><label style="${_MOMO_LB}">售價(含稅)</label><input id="momo-edit-sp-${shop}" type="number" oninput="momoEditSpInput('${shop}')" value="${p.salePrice??''}" style="${_MOMO_INP}"><div style="font-size:11px;color:#64748b;margin-top:3px">改進價時自動帶入 進價÷${Math.round(MOMO_SUPPLY_RATIO*100)}%，可自行修改</div></div>
     </div>
     <div id="momo-edit-preview-${shop}" style="min-height:22px;margin-bottom:4px"></div>
     <div style="font-size:11px;color:#9ca3af;margin-bottom:10px">淨利率＝供應商口徑（1 − 費率 − 成本÷未稅進價），與「新增商品」同一支算式。<b>只隨成本／進價變動；改售價不影響此淨利率</b>（售價不進帳、非營收基準——這是預期行為，非故障）。</div>
@@ -24944,10 +24947,16 @@ function momoRenderBatchEditForm(shop){
 // 甲乙配「編輯現有商品」即時淨利率：與新增表單同一支純函式 momoCalcMarginSupplier（決策③公式一致）。只吃成本+進價；售價不影響（口徑如此）。
 // 改售價 → 進價自動帶 售價×75%（除非這次編輯中使用者手動改過進價）→ 重算淨利率。初次 render 不呼叫。
 function momoEditSpInput(shop){
+  _momoEditSpOverride[shop]=true;   // 手動改過售價 → 之後改進價不再蓋掉售價
   if(!_momoEditPpOverride[shop]){ const el=document.getElementById('momo-edit-pp-'+shop), pp=momoSupplyPpFromSp((document.getElementById('momo-edit-sp-'+shop)||{}).value); if(el&&pp!=null) el.value=pp; }
   momoEditRecalc(shop);
 }
-function momoEditPpInput(shop){ _momoEditPpOverride[shop]=true; momoEditRecalc(shop); }   // 手動改過進價 → 之後改售價不再蓋掉
+function momoEditPpInput(shop){
+  _momoEditPpOverride[shop]=true;
+  // 改進價 → 售價自動 = 進價 ÷ 75%（反向，跟「改售價→進價 ×75%」互為反推；這次編輯中手動改過售價就不再蓋掉）
+  if(!_momoEditSpOverride[shop]){ const el=document.getElementById('momo-edit-sp-'+shop), sp=momoSupplySpFromPp((document.getElementById('momo-edit-pp-'+shop)||{}).value); if(el&&sp!=null) el.value=sp; }
+  momoEditRecalc(shop);
+}   // 手動改過進價 → 之後改售價不再蓋掉
 // 進價格子：跟原值不同就變橘並顯示原值（編輯表單本來沒有「改過」標示；自動帶入後要看得出來）
 function _momoEditPpDecor(shop){
   const el=document.getElementById('momo-edit-pp-'+shop), nt=document.getElementById('momo-edit-ppnote-'+shop); if(!el) return;
