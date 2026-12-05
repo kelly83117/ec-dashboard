@@ -23765,7 +23765,7 @@ function momoPCInit(shop,p){
   if(!momoIsMoPlus(shop)){
     const n=x=>(x!=null&&x!==''&&isFinite(Number(x)))?Number(x):null;
     const o={cost:n(p.cost), pp:n(p.purchasePrice), sp:n(p.salePrice)};
-    return { shop, sku:p.sku, mp:false, orig:o, cur:Object.assign({},o), ppOverride:false };   // ppOverride：這次編輯中使用者是否手動改過進價（改過就不再被「售價×75%」蓋掉）
+    return { shop, sku:p.sku, mp:false, orig:o, cur:Object.assign({},o), ppOverride:false, spOverride:false };   // ppOverride：這次編輯中使用者是否手動改過進價（改過就不再被「售價×75%」蓋掉）
   }
   const master=(momoMoPlusMasterCached(shop)||{})[p.sku]||{};
   const mspecs=Array.isArray(master.specs)?master.specs:[];
@@ -23996,8 +23996,8 @@ function momoPCInput(kind,val,i){
   const S=_momoPC; if(!S) return; const v=_momoPCNum(val);
   if(!S.mp){
     S.cur[kind]=v;
-    if(kind==='pp') S.ppOverride=true;
-    else if(kind==='sp' && !S.ppOverride){ const pp=momoSupplyPpFromSp(v); if(pp!=null){ S.cur.pp=pp; const el=document.getElementById('momo-pc-pp'); if(el) el.value=pp; } }   // 改售價 → 進價自動帶 售價×75%
+    if(kind==='pp'){ S.ppOverride=true; if(!S.spOverride){ const sp=momoSupplySpFromPp(v); if(sp!=null){ S.cur.sp=sp; const el=document.getElementById('momo-pc-sp'); if(el) el.value=sp; } } }   // 改進價 → 售價自動帶 進價÷75%（手動改過售價就不蓋）
+    else if(kind==='sp'){ S.spOverride=true; if(!S.ppOverride){ const pp=momoSupplyPpFromSp(v); if(pp!=null){ S.cur.pp=pp; const el=document.getElementById('momo-pc-pp'); if(el) el.value=pp; } } }   // 改售價 → 進價自動帶 售價×75%
     momoPCRefresh(); return;
   }
   if(kind==='fee'){ S.cur.fee=v; }
@@ -24021,7 +24021,7 @@ function momoPCBulkApply(){
   momoPCRefresh();
 }
 function momoPCReset(){
-  const S=_momoPC; if(!S) return; S.roundNote={}; S.ppOverride=false; S.cur=S.mp?{price:Object.assign({},S.orig.price),cost:Object.assign({},S.orig.cost),fee:S.orig.fee}:Object.assign({},S.orig);
+  const S=_momoPC; if(!S) return; S.roundNote={}; S.ppOverride=false; S.spOverride=false; S.cur=S.mp?{price:Object.assign({},S.orig.price),cost:Object.assign({},S.orig.cost),fee:S.orig.fee}:Object.assign({},S.orig);
   if(S.mp){ momoPCBuildRows(); } else { ['cost','pp','sp'].forEach(k=>{ const el=document.getElementById('momo-pc-'+k); if(el) el.value=S.orig[k]==null?'':S.orig[k]; }); }
   momoPCRefresh();
 }
